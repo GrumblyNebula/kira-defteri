@@ -1,22 +1,46 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a5f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Kira Defteri">
 <title>Kira Defteri</title>
-<style>
-  body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;color:#1b2430;line-height:1.6}
-  h1{color:#1f3a5f}
-  .muted{color:#667085;font-size:14px}
-</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <h1>Kira Defteri</h1>
-  <p>A personal, single-user web app (PWA) for tracking income, expenses,
-  contracts and documents of my own rental properties.</p>
-  <p>It runs in the browser on iPhone and Windows, signs in with pCloud using
-  OAuth, and only reads/writes one shared folder to sync a small data file
-  and upload receipts. No data is stored on this website.</p>
-  <p class="muted">Under development · Designed by Ersin PEKDOGAN</p>
+<header class="topbar">
+  <div class="brand">
+    <img src="icons/icon-192.png" alt="" width="28" height="28">
+    <span>Kira Defteri</span>
+  </div>
+  <select id="periodSel" class="periodsel" aria-label="Dönem"></select>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<nav class="tabbar">
+  <button data-view="ozet"><span class="ico">◎</span><span>Özet</span></button>
+  <button data-view="kayit"><span class="ico">≡</span><span>Kayıtlar</span></button>
+  <button data-view="tekrar"><span class="ico">↻</span><span>Tekrarlayan</span></button>
+  <button data-view="excel"><span class="ico">▦</span><span>Excel</span></button>
+  <button data-view="ayar"><span class="ico">⚙</span><span>Ayarlar</span></button>
+</nav>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="sheet" id="modalBody"></div>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script src="xlsx.js"></script>
+<script src="export.js"></script>
+<script src="pcloud.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
