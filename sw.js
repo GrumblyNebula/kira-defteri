@@ -1,6 +1,6 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.2.0';
+const CACHE = 'kira-defteri-v0.2.2';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'xlsx.js', 'export.js', 'pcloud.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

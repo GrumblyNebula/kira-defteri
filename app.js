@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.2.2';
 const CURS = { TRY: { label: 'TL', sym: '₺' }, USD: { label: 'USD', sym: '$' }, AUD: { label: 'AUD', sym: 'A$' } };
 const CATS = {
   in: ['Kira', 'Diğer'],
@@ -700,7 +700,7 @@ function pcloudCardHTML() {
   return `<div class="kv">
       <span class="k">Hesap</span><span>${esc(c.email || '…')}</span>
       <span class="k">Sunucu</span><span>${esc(c.host)}</span>
-      <span class="k">Klasör</span><span>${c.folderId !== undefined ? esc(c.folderName) : '<span class="late">seçilmedi</span>'}</span>
+      <span class="k">Klasör</span><span>${c.folderId !== undefined ? esc(c.folderName) + (c.folderName.toLocaleLowerCase('tr') !== 'kira defteri' ? ' <span class="tag warn">beklenen: Kira Defteri</span>' : '') : '<span class="late">seçilmedi</span>'}</span>
       <span class="k">Son eşitleme</span><span>${c.lastSync ? new Date(c.lastSync).toLocaleString('tr-TR') : '—'}</span>
     </div>
     ${c.folderId === undefined ? `<label class="fld" style="margin-top:12px"><span>Paylaşılan klasörü seç</span><select class="sel" id="pcFolderSel"><option>Yükleniyor…</option></select></label>
@@ -752,16 +752,12 @@ async function runPcloudTest() {
   let fid, meta; const content = 'kira-defteri test ' + new Date().toISOString() + ' çğıöşü';
   try { fid = await PCloud.ensurePath(PCloud.DATA_DIR); line(true, `Klasör oluşturma: ${PCloud.DATA_DIR}`); } catch (e) { line(false, 'Klasör oluşturma: ' + e.message); return; }
   try { meta = await PCloud.upload(fid, '_test.txt', new Blob([content], { type: 'text/plain' })); line(true, `Yükleme: _test.txt (fileid ${meta.fileid})`); } catch (e) { line(false, 'Yükleme: ' + e.message); return; }
-  try {
-    const c = PCloud.conf; const u = new URL(`https://${c.host}/gettextfile`); u.searchParams.set('fileid', meta.fileid); u.searchParams.set('access_token', c.token);
-    const t = await (await fetch(u.href)).text();
-    line(t === content, 'Okuma (gettextfile): ' + (t === content ? 'içerik doğru' : 'beklenmeyen yanıt: ' + t.slice(0, 100)));
-  } catch (e) { line(false, 'Okuma (gettextfile): ' + e.message); }
-  try {
-    const j = await PCloud.call('getfilelink', { fileid: meta.fileid });
-    const t = await (await fetch(`https://${j.hosts[0]}${j.path}`)).text();
-    line(t === content, 'Okuma (getfilelink): ' + (t === content ? 'içerik doğru' : 'beklenmeyen yanıt'));
-  } catch (e) { line(false, 'Okuma (getfilelink): ' + e.message); }
+  let anyOk = false;
+  for (const [n, fn] of Object.entries(PCloud.readMethods)) {
+    try { const t = await fn(meta.fileid); const ok = t === content; anyOk = anyOk || ok; line(ok, `Okuma (${n}): ${ok ? 'içerik doğru' : 'beklenmeyen içerik: ' + t.slice(0, 80)}`); }
+    catch (e) { line(false, `Okuma (${n}): ${e.message}`); }
+  }
+  line(anyOk, anyOk ? 'SONUÇ: okuma çalışıyor, eşitleme kullanılabilir.' : 'SONUÇ: hiçbir okuma yöntemi çalışmadı → Cloudflare Worker gerekecek.');
   try { await PCloud.remove(meta.fileid); line(true, 'Test dosyası silindi'); } catch (e) { line(false, 'Silme: ' + e.message); }
   if (prevFolder === undefined) { const c = PCloud.conf; delete c.folderId; delete c.folderName; PCloud.conf = c; }
   line(null, 'Test bitti. Bu sonuçları kopyalayıp Claude\'a gönderebilirsin.');
@@ -858,7 +854,7 @@ const Sync = {
     this.busy = true; this.error = null; clearTimeout(this.timer); refreshStatus();
     try {
       const vid = await PCloud.ensurePath(PCloud.DATA_DIR);
-      let merged = 0, uploaded = 0, docs = 0;
+      let merged = 0, uploaded = 0, docs = await this.uploadDocs();
       for (let attempt = 0; attempt < 3; attempt++) {
         const before = await PCloud.findFile(vid, PCloud.DATA_FILE);
         if (before) {
@@ -867,7 +863,6 @@ const Sync = {
           for (const s of ['props', 'recurring', 'tx', 'docs']) merged += await mergeRecords(s, remote[s]);
           if (merged) await loadAll();
         }
-        docs += await this.uploadDocs();
         const local = JSON.stringify(await this.snapshot());
         const after = await PCloud.findFile(vid, PCloud.DATA_FILE);
         if ((before && after && after.hash !== before.hash) || (!before && after)) continue; // arada başka cihaz yazdı → yeniden birleştir

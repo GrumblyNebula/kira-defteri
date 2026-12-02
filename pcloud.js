@@ -48,7 +48,7 @@
       const u = new URL(`https://${c.host}/${method}`);
       for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) u.searchParams.set(k, v);
       u.searchParams.set('access_token', c.token);
-      const r = await fetch(u.href, body ? { method: 'POST', body } : {});
+      const r = await fetch(u.href, body ? { method: 'POST', body, referrerPolicy: 'no-referrer' } : { referrerPolicy: 'no-referrer' });
       const j = await r.json();
       if (j.result !== 0) {
         if (j.result === 2094 || j.result === 1000 || j.result === 2000) { /* geçersiz token */ }
@@ -91,22 +91,47 @@
       const j = await this.call('uploadfile', { folderid, filename, nopartial: 1 }, fd);
       return j.metadata[0];
     },
-    /** Metin dosyası oku: önce gettextfile, olmazsa getfilelink */
-    async readText(fileid) {
-      try {
-        const c = this.conf;
-        const u = new URL(`https://${c.host}/gettextfile`);
-        u.searchParams.set('fileid', fileid); u.searchParams.set('access_token', c.token);
-        const r = await fetch(u.href);
-        const t = await r.text();
-        if (r.ok && !/^\s*\{\s*"result"\s*:\s*[1-9]/.test(t)) return t;
-        throw new Error('gettextfile: ' + t.slice(0, 120));
-      } catch (e1) {
-        const j = await this.call('getfilelink', { fileid });
-        const r = await fetch(`https://${j.hosts[0]}${j.path}`);
-        if (!r.ok) throw new Error('getfilelink indirme ' + r.status + ' (' + e1.message + ')');
+    /** Okuma yöntemleri — sırayla denenir; çalışan hatırlanır */
+    readMethods: {
+      async getfilelink(fileid) {
+        const j = await PC.call('getfilelink', { fileid });
+        const r = await fetch(`https://${j.hosts[0]}${j.path}`, { referrerPolicy: 'no-referrer' });
+        if (!r.ok) throw new Error('indirme ' + r.status);
         return r.text();
+      },
+      async gettextfile_param(fileid) {
+        const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
+        u.searchParams.set('fileid', fileid); u.searchParams.set('access_token', c.token);
+        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer' }));
+      },
+      async gettextfile_header(fileid) {
+        const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
+        u.searchParams.set('fileid', fileid);
+        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer', headers: { Authorization: 'Bearer ' + c.token } }));
+      },
+      async gettextfile_auth(fileid) {
+        const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
+        u.searchParams.set('fileid', fileid); u.searchParams.set('auth', c.token);
+        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer' }));
+      },
+    },
+    async _textOrErr(r) {
+      const t = await r.text();
+      const m = /^\s*\{\s*"result"\s*:\s*([1-9]\d*)[\s\S]*?"error"\s*:\s*"([^"]*)"/.exec(t);
+      if (m) throw new Error(`pCloud ${m[1]}: ${m[2]}`);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return t;
+    },
+    async readText(fileid) {
+      const names = Object.keys(this.readMethods);
+      const pref = ls.get('pcloudRead');
+      const order = pref && names.includes(pref) ? [pref, ...names.filter((n) => n !== pref)] : names;
+      const errs = [];
+      for (const n of order) {
+        try { const t = await this.readMethods[n](fileid); if (pref !== n) ls.set('pcloudRead', n); return t; }
+        catch (e) { errs.push(`${n}: ${e.message}`); }
       }
+      throw new Error('Dosya okunamadı — ' + errs.join(' | '));
     },
     async remove(fileid) { return this.call('deletefile', { fileid }); },
   };
