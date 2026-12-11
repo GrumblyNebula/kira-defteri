@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.3.1';
 const CURS = { TRY: { label: 'TL', sym: '₺' }, USD: { label: 'USD', sym: '$' }, AUD: { label: 'AUD', sym: 'A$' } };
 const CATS = {
   in: ['Kira', 'Diğer'],
@@ -504,10 +504,12 @@ function splitAmount(total, n) {
   return parts;
 }
 
+/** iPhone'da input'tan gelen File, IndexedDB'de bir süre sonra okunamaz hale gelebiliyor → baytları hemen kopyala */
+async function fileToBlob(file) { return new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' }); }
 async function attachDoc(tx, p, file) {
   const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
   const filename = `${tx.ek}_${safeName(tx.sharedDesc || tx.desc)}.${ext}`;
-  await save('docs', { id: uid(), txId: tx.id, propertyId: p.id, kind: 'expense', path: docPath(p, tx.date), filename, mime: file.type, size: file.size, blob: file, status: 'pending', createdAt: Date.now() });
+  await save('docs', { id: uid(), txId: tx.id, propertyId: p.id, kind: 'expense', path: docPath(p, tx.date), filename, mime: file.type, size: file.size, blob: await fileToBlob(file), status: 'pending', createdAt: Date.now() });
 }
 async function updateDocPath(docId, tx, p) {
   const d = await DB.get('docs', docId); if (!d) return;
@@ -569,6 +571,7 @@ function recForm(init) {
 function viewExcel() {
   const pending = D.docs.filter((d) => d.status === 'pending' && d.hasBlob);
   const inCloud = D.docs.filter((d) => d.status === 'cloud');
+  const broken = D.docs.filter((d) => d.status === 'error');
   const lbl = periodLabel(S.period);
   const pc = PCloud.connected() && PCloud.conf.folderId !== undefined;
   $('#view').innerHTML = `<h2>Excel · ${esc(lbl)}</h2>
@@ -583,6 +586,7 @@ function viewExcel() {
     <div class="section-title">Belgeler</div>
     <div class="card">
       <p style="margin-top:0">${pending.length ? `<b>${pending.length}</b> belge bu cihazda bekliyor${pc ? ' (eşitlemede pCloud\'a yüklenecek)' : ''}.` : 'Bu cihazda bekleyen belge yok.'}
+      ${broken.length ? `<br><span class="small late">${broken.length} belge cihazda bozulmuş, yeniden eklenmeli: ${broken.map((d) => esc(d.filename)).join(', ')}</span> <button class="link small" id="dBrokenClear">listeden kaldır</button>` : ''}
       ${inCloud.length ? `<br><span class="small muted">${inCloud.length} belge pCloud'daki Kira Defteri klasörüne yüklendi; ara ara Crypto'ya taşımayı unutma.</span>` : ''}</p>
       ${pending.slice(0, 30).map((d) => `<div class="small"><code class="path">${esc(d.path)}/${esc(d.filename)}</code></div>`).join('')}
       <div class="row" style="margin-top:10px">
@@ -601,6 +605,10 @@ function viewExcel() {
   $('#xAll').onclick = exportAllZip;
   $('#dZip').onclick = docsZip;
   $('#dUp') && ($('#dUp').onclick = () => Sync.run(true));
+  $('#dBrokenClear') && ($('#dBrokenClear').onclick = async () => {
+    for (const m of D.docs.filter((d) => d.status === 'error')) await softDelete('docs', await DB.get('docs', m.id));
+    render();
+  });
   $('#xCloud') && ($('#xCloud').onclick = exportAllCloud);
   $('#dDone') && ($('#dDone').onclick = async () => {
     if (!(await confirmBox('Bekleyen belgeler "taşındı" olarak işaretlensin mi? (Cihazdan silinmez)'))) return;
@@ -654,7 +662,7 @@ function contractUpload(file) {
     $('#cNo', el).onclick = closeModal;
     $('#cOk', el).onclick = async () => {
       const p = propById($('#cProp', el).value);
-      await save('docs', { id: uid(), txId: null, propertyId: p.id, kind: 'contract', path: docPath(p, `${$('#cYear', el).value}-01-01`, 'contract'), filename: safeName($('#cName', el).value), mime: file.type, size: file.size, blob: file, status: 'pending', createdAt: Date.now() });
+      await save('docs', { id: uid(), txId: null, propertyId: p.id, kind: 'contract', path: docPath(p, `${$('#cYear', el).value}-01-01`, 'contract'), filename: safeName($('#cName', el).value), mime: file.type, size: file.size, blob: await fileToBlob(file), status: 'pending', createdAt: Date.now() });
       closeModal(); toast('Belge eklendi'); render();
     };
   });
@@ -709,6 +717,9 @@ function pcloudCardHTML() {
       <span class="k">Sunucu</span><span>${esc(c.host)}</span>
       <span class="k">Klasör</span><span>${c.folderId !== undefined ? esc(c.folderName) + (c.folderName.toLocaleLowerCase('tr') !== 'kira defteri' ? ' <span class="tag warn">beklenen: Kira Defteri</span>' : '') : '<span class="late">seçilmedi</span>'}</span>
       <span class="k">Son eşitleme</span><span>${c.lastSync ? new Date(c.lastSync).toLocaleString('tr-TR') : '—'}</span>
+      <span class="k">Köprü</span><span>${PCloud.bridge() ? '✓ girildi' : '<span class="late">girilmedi</span>'}</span>
+      ${c.lastError ? `<span class="k">Son hata</span><span class="late small">${esc(c.lastError)}</span>` : ''}
+      ${(Sync.docErrors || []).length ? `<span class="k">Belge hatası</span><span class="late small">${esc(Sync.docErrors.join(' · '))}</span>` : ''}
     </div>
     ${c.folderId === undefined ? `<label class="fld" style="margin-top:12px"><span>Paylaşılan klasörü seç</span><select class="sel" id="pcFolderSel"><option>Yükleniyor…</option></select></label>
       <button class="btn primary block" id="pcFolderOk">Bu klasörü kullan</button>` : ''}
@@ -846,44 +857,63 @@ const Sync = {
     return data;
   },
   async uploadDocs() {
-    let n = 0;
+    let n = 0; const failed = [];
     for (const m of D.docs.filter((d) => d.status === 'pending' && d.hasBlob)) {
       const d = await DB.get('docs', m.id); if (!d || !d.blob) continue;
-      const folder = await PCloud.ensurePath(d.path);
-      await PCloud.upload(folder, d.filename, d.blob);
-      d.blob = null; d.status = 'cloud'; d.updatedAt = Date.now(); await DB.put('docs', d); n++;
+      let bytes;
+      try { bytes = await d.blob.arrayBuffer(); }
+      catch (e) { // cihazdaki kopya bozulmuş: belge kurtarılamaz, yeniden eklenmeli
+        d.status = 'error'; d.error = 'Cihazdaki dosya okunamadı, belgeyi yeniden ekle'; d.blob = null; d.updatedAt = Date.now(); await DB.put('docs', d);
+        failed.push(d.filename); continue;
+      }
+      try {
+        const folder = await PCloud.ensurePath(d.path);
+        await PCloud.upload(folder, d.filename, new Blob([bytes], { type: d.mime || 'application/octet-stream' }));
+        d.blob = null; d.status = 'cloud'; d.error = null; d.updatedAt = Date.now(); await DB.put('docs', d); n++;
+      } catch (e) { failed.push(`${d.filename} (${e.message})`); } // tekrar denenecek
     }
-    if (n) await loadAll();
+    if (n || failed.length) await loadAll();
+    this.docErrors = failed;
     return n;
   },
   async run(manual) {
     if (this.busy || !PCloud.connected() || PCloud.conf.folderId === undefined) return;
     this.busy = true; this.error = null; clearTimeout(this.timer); refreshStatus();
+    let step = 'Klasör';
     try {
       const vid = await PCloud.ensurePath(PCloud.DATA_DIR);
+      step = 'Belge yükleme';
       let merged = 0, uploaded = 0, docs = await this.uploadDocs();
       for (let attempt = 0; attempt < 3; attempt++) {
+        step = 'Veri dosyasını bulma';
         const before = await PCloud.findFile(vid, PCloud.DATA_FILE);
         if (before) {
+          step = 'Veri dosyasını okuma (köprü)';
           const remote = JSON.parse(await PCloud.readText(before.fileid));
           if (remote.app !== 'kira-defteri') throw new Error('Uzak veri dosyası tanınmadı');
           for (const s of ['props', 'recurring', 'tx', 'docs']) merged += await mergeRecords(s, remote[s]);
           if (merged) await loadAll();
         }
+        step = 'Birleştirme';
         const local = JSON.stringify(await this.snapshot());
+        step = 'Veri dosyasını kontrol';
         const after = await PCloud.findFile(vid, PCloud.DATA_FILE);
         if ((before && after && after.hash !== before.hash) || (!before && after)) continue; // arada başka cihaz yazdı → yeniden birleştir
         const prevHash = PCloud.conf.lastHash;
         if (before && prevHash === before.hash && PCloud.conf.lastLocal === strHash(local)) break; // değişiklik yok
+        step = 'Veri dosyasını yükleme';
         const meta = await PCloud.upload(vid, PCloud.DATA_FILE, new Blob([local], { type: 'application/json' }));
         const c = PCloud.conf; c.lastHash = meta.hash; c.lastLocal = strHash(local); PCloud.conf = c; uploaded++;
         break;
       }
-      const c = PCloud.conf; c.lastSync = Date.now(); PCloud.conf = c;
-      if (manual || merged || docs) toast(`Eşitlendi${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}`);
+      const c = PCloud.conf; c.lastSync = Date.now(); c.lastError = null; PCloud.conf = c;
+      const de = this.docErrors || [];
+      if (manual || merged || docs || de.length) toast(`Eşitlendi${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}${de.length ? ` · ${de.length} belge yüklenemedi` : ''}`, de.length ? 5000 : 2600);
     } catch (e) {
-      this.error = e; console.warn(e);
-      if (manual) toast('Eşitlenemedi: ' + e.message, 5000);
+      const msg = `${step}: ${e.message}`;
+      this.error = new Error(msg); console.warn(e);
+      const c = PCloud.conf; c.lastError = msg + ' · ' + new Date().toLocaleString('tr-TR'); PCloud.conf = c;
+      if (manual) toast('Eşitlenemedi — ' + msg, 7000);
     } finally { this.busy = false; refreshStatus(); }
   },
 };
