@@ -218,5 +218,41 @@
     return { wb, filename: `${label} - ÖZET Tüm Mülkler.xlsx` };
   }
 
-  global.KiraExport = { houseWorkbook, summaryWorkbook, periodMonths, periodLabel, inPeriod, AYLAR, PB };
+  function sharedGroups(transactions, period) {
+    const groups = new Map();
+    for (const tx of transactions.filter((t) => t.sharedId && inPeriod(t, period)).sort(sortTx)) {
+      if (!groups.has(tx.sharedId)) groups.set(tx.sharedId, []);
+      groups.get(tx.sharedId).push(tx);
+    }
+    return Array.from(groups.values());
+  }
+
+  function sharedWorkbook(properties, transactions, period) {
+    const wb = new Workbook();
+    const ws = wb.addSheet('ORTAK GİDERLER');
+    const label = periodLabel(period);
+    ws.merge('A1:H1');
+    ws.set('A1', `${label} · Ortak giderler`, S.title);
+    ['Tarih', 'Açıklama', 'Ortak gider ID', 'Para birimi', 'Fatura toplamı', 'Ev', 'Evin payı', 'Ek']
+      .forEach((header, index) => ws.set(`${col(index + 1)}3`, header, S.header));
+    let row = 4;
+    for (const parts of sharedGroups(transactions, period)) {
+      for (const [index, tx] of parts.entries()) {
+        ws.set(`A${row}`, { date: tx.date }, S.dateIn);
+        ws.set(`B${row}`, tx.sharedDesc || tx.desc, S.text);
+        ws.set(`C${row}`, tx.sharedId, S.text);
+        ws.set(`D${row}`, tx.currency, S.center);
+        if (index === 0) ws.set(`E${row}`, Number(tx.sharedTotal), S.moneyIn);
+        ws.set(`F${row}`, properties.find((p) => p.id === tx.propertyId)?.name || '?', S.text);
+        ws.set(`G${row}`, Number(tx.amount), S.moneyIn);
+        if (tx.ek) ws.set(`H${row}`, tx.ek, S.text);
+        row++;
+      }
+    }
+    if (row === 4) ws.set('A4', 'Bu dönemde ortak gider yok.', S.note);
+    [14, 36, 39, 15, 17, 20, 16, 12].forEach((width, index) => ws.width(index + 1, width));
+    return { wb, filename: `${label} - Ortak Giderler.xlsx` };
+  }
+
+  global.KiraExport = { houseWorkbook, summaryWorkbook, sharedGroups, sharedWorkbook, periodMonths, periodLabel, inPeriod, AYLAR, PB };
 })(typeof window !== 'undefined' ? window : globalThis);

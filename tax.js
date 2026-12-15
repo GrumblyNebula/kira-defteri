@@ -1,0 +1,70 @@
+'use strict';
+
+const RentalTax = (() => {
+  const profiles = {
+    AU: { label: 'Avustralya', currency: 'AUD', kind: 'fy', countries: ['ABD', 'TR'] },
+    US: { label: 'ABD', currency: 'USD', kind: 'cal', countries: ['ABD'] },
+    TR: { label: 'Türkiye', currency: 'TRY', kind: 'cal', countries: ['TR'] },
+  };
+
+  function report(properties, entries, jurisdiction, year) {
+    const config = profiles[jurisdiction];
+    const period = { kind: config.kind, year };
+    const propertyIndex = new Map(properties.filter((p) => config.countries.includes(p.country)).map((p) => [p.id, p]));
+    const rows = entries.filter((entry) => propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
+      .map((entry) => {
+        const property = propertyIndex.get(entry.propertyId);
+        const currency = entry.currency || property.currency;
+        const rate = currency === config.currency ? 1 :
+          jurisdiction === 'AU' && !entry.monthOnly && Number.isFinite(entry.rate) && entry.rate > 0 ? entry.rate : null;
+        return { ...entry, property, currency, reportingRate: rate,
+          reportingAmount: rate === null ? null : Math.round(entry.amount * rate * 100) / 100 };
+      }).sort((a, b) => a.date.localeCompare(b.date));
+    return { config, period, rows };
+  }
+
+  function workbook(data, taxpayer) {
+    const { Workbook, S, col } = MiniXLSX;
+    const wb = new Workbook();
+    const summary = wb.addSheet('ÖZET');
+    const detail = wb.addSheet('İŞLEMLER');
+    const title = `${data.config.label} · ${KiraExport.periodLabel(data.period)} · ${data.config.currency}`;
+    summary.set('A1', title, S.title);
+    summary.set('A2', taxpayer, S.text);
+    summary.set('A3', 'Kur veya gün eksikleri ayrıca listelenir. Toplamlar kuru doğrulanmış kayıtları içerir.', S.note);
+    const fields = [['in', 'Kira geliri'], ['out', 'Gider'], ['foreign-tax', 'Yabancı ülkede ödenen vergi']];
+    const countries = [...new Set(data.rows.map((row) => row.property.country))];
+    ['Ülke', ...fields.map(([, label]) => label), 'Kur eksik', 'İşlem günü eksik']
+      .forEach((label, index) => summary.set(`${col(index + 1)}5`, label, S.header));
+    countries.forEach((country, index) => {
+      const lines = data.rows.filter((row) => row.property.country === country);
+      const row = 6 + index;
+      summary.set(`A${row}`, country, S.text);
+      fields.forEach(([type], field) => {
+        const values = lines.filter((line) => line.type === type && line.reportingAmount !== null);
+        summary.set(`${col(field + 2)}${row}`, values.reduce((sum, line) => sum + Math.round(line.reportingAmount * 100), 0) / 100, S.moneyIn);
+      });
+      summary.set(`E${row}`, lines.filter((line) => line.reportingAmount === null).length, S.text);
+      summary.set(`F${row}`, lines.filter((line) => line.monthOnly).length, S.text);
+    });
+    const headers = ['Ev', 'Ülke', 'Tarih / ay', 'Tür', 'Kategori', 'Açıklama', 'Para birimi', 'Tutar', 'Kur', 'Kur tarihi', 'Kur kaynağı', data.config.currency, 'Ek', 'Belge'];
+    headers.forEach((name, i) => detail.set(`${col(i + 1)}1`, name, S.header));
+    data.rows.forEach((line, index) => {
+      const row = index + 2;
+      const values = [line.property.name, line.property.country, line.monthOnly ? line.date.slice(0, 7) : line.date,
+        fields.find(([type]) => type === line.type)?.[1] || line.type, line.category, line.desc, line.currency,
+        line.amount, line.reportingRate, line.reportingRate === 1 && line.currency === data.config.currency ? '' : line.rateDate,
+        line.reportingRate === 1 && line.currency === data.config.currency ? 'Aynı para birimi' : line.rateSource,
+        line.reportingAmount, line.ek, line.documentPath];
+      values.forEach((value, colIndex) => {
+        if (value !== undefined && value !== null) detail.set(`${col(colIndex + 1)}${row}`, value,
+          [7, 11].includes(colIndex) ? S.moneyIn : S.text);
+      });
+    });
+    [19, 18, 20, 32, 15, 22].forEach((width, index) => summary.width(index + 1, width));
+    [16, 10, 16, 28, 20, 40, 15, 14, 15, 14, 24, 14, 13, 55].forEach((width, index) => detail.width(index + 1, width));
+    return wb;
+  }
+
+  return { profiles, report, workbook };
+})();

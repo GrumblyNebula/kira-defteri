@@ -29,6 +29,10 @@
     const parts = [], central = [];
     let off = 0;
     for (const f of files) {
+      if (typeof f.name !== 'string' || /^[\\/]|^[A-Za-z]:/.test(f.name) ||
+          /[\\\x00-\x1f]/.test(f.name) || f.name.split('/').some((part) => !part || part === '.' || part === '..')) {
+        throw new Error('ZIP dosya yolu geçersiz.');
+      }
       const nm = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
       const h = new DataView(new ArrayBuffer(30));
       h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);

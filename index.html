@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f3a5f">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,6 +15,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -26,12 +28,14 @@
 
 <main id="view" tabindex="-1"></main>
 
-<nav class="tabbar">
+<nav class="tabbar" aria-label="Ana menü">
   <button data-view="ozet"><span class="ico">◎</span><span>Özet</span></button>
   <button data-view="kayit"><span class="ico">≡</span><span>Kayıtlar</span></button>
   <button data-view="tekrar"><span class="ico">↻</span><span>Tekrarlayan</span></button>
   <button data-view="excel"><span class="ico">▦</span><span>Excel</span></button>
   <button data-view="ayar"><span class="ico">⚙</span><span>Ayarlar</span></button>
+  <button data-view="ortak"><span class="ico" aria-hidden="true">⇄</span><span>Ortak</span></button>
+  <button data-view="vergi"><span class="ico" aria-hidden="true">▤</span><span>Vergi</span></button>
 </nav>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
@@ -42,6 +46,9 @@
 <script src="xlsx.js"></script>
 <script src="export.js"></script>
 <script src="pcloud.js"></script>
+<script src="cloud-documents.js"></script>
+<script src="import-xlsx.js"></script>
+<script src="tax.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

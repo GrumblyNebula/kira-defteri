@@ -1,21 +1,26 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.3.1';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'xlsx.js', 'export.js', 'pcloud.js', 'manifest.webmanifest',
+const CACHE = 'kira-defteri-v0.4.1';
+const FILES = ['./', 'index.html', 'styles.css', 'theme.js', 'app.js', 'xlsx.js', 'export.js', 'pcloud.js', 'cloud-documents.js', 'import-xlsx.js', 'tax.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const SHELL = new Set(FILES.map((file) => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('kira-defteri-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // dış istekler doğrudan ağa
+  if (e.request.method !== 'GET' || !SHELL.has(e.request.url)) return;
   // Ağ öncelikli: güncel sürüm gelsin, çevrimdışıysa önbellek
   e.respondWith(
-    fetch(e.request).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; })
-      .catch(() => caches.match(e.request).then((m) => m || caches.match('index.html')))
+    fetch(e.request).then((r) => {
+      if (r.ok && !r.redirected) {
+        const copy = r.clone();
+        e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {}));
+      }
+      return r;
+    }).catch(() => caches.match(e.request).then((m) => m || Response.error()))
   );
 });
