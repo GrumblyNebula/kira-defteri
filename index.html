@@ -23,19 +23,19 @@
     <img src="icons/icon-192.png" alt="" width="28" height="28">
     <span>Kira Defteri</span>
   </div>
-  <select id="periodSel" class="periodsel" aria-label="Dönem"></select>
+  <div class="topctl">
+    <select id="periodSel" class="periodsel" aria-label="Dönem"></select>
+    <button class="btn sync-control" id="syncNow" type="button">Eşitle</button>
+  </div>
 </header>
 
 <main id="view" tabindex="-1"></main>
 
 <nav class="tabbar" aria-label="Ana menü">
-  <button data-view="ozet"><span class="ico">◎</span><span>Özet</span></button>
-  <button data-view="kayit"><span class="ico">≡</span><span>Kayıtlar</span></button>
-  <button data-view="tekrar"><span class="ico">↻</span><span>Tekrarlayan</span></button>
-  <button data-view="excel"><span class="ico">▦</span><span>Excel</span></button>
-  <button data-view="ayar"><span class="ico">⚙</span><span>Ayarlar</span></button>
-  <button data-view="ortak"><span class="ico" aria-hidden="true">⇄</span><span>Ortak</span></button>
-  <button data-view="vergi"><span class="ico" aria-hidden="true">▤</span><span>Vergi</span></button>
+  <button data-view="ozet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V5m5 10V8"/></svg><span>Özet</span></button>
+  <button data-view="kayit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/></svg><span>Kayıtlar</span></button>
+  <button data-view="vergi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM9 10h6m-6 4h6m-6 3h4"/></svg><span>Vergi</span></button>
+  <button data-view="ayar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4"/></svg><span>Ayarlar</span></button>
 </nav>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">

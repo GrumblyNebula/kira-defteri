@@ -3,7 +3,9 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.5.0';
+const HOME_ICONS = { '🏠': 'Ev', '🏢': 'Apartman', '🏡': 'Bahçeli ev', '🏙️': 'Şehir', '🏘️': 'Site', '🔑': 'Anahtar', '🌴': 'Palmiye', '🌊': 'Sahil', '🌿': 'Bahçe', '⛰️': 'Dağ', '🇦🇺': 'Avustralya bayrağı', '🇹🇷': 'Türkiye bayrağı', '🇺🇸': 'ABD bayrağı' };
+const HOME_FLAGS = { TR: '🇹🇷', ABD: '🇺🇸', AU: '🇦🇺' };
 const CURS = { TRY: { label: 'TL', sym: '₺' }, USD: { label: 'USD', sym: '$' }, AUD: { label: 'AUD', sym: 'A$' } };
 const CATS = {
   in: ['Kira', 'Diğer'],
@@ -122,7 +124,7 @@ const Rates = {
 const S = {
   view: 'ozet',
   period: store('period') || { kind: 'cal', year: new Date().getFullYear() },
-  propId: null,
+  propId: store('lastHome') || null,
   monthIdx: null,
 };
 function curMonthIdx() {
@@ -215,15 +217,18 @@ async function deliver(blob, filename) {
 }
 
 function render() {
+  const records = ['kayit', 'tekrar', 'ortak'].includes(S.view);
+  document.documentElement.dataset.country = records && S.view !== 'ortak' ? propById(S.propId)?.country || '' :
+    S.view === 'vergi' ? ({ TR: 'TR', US: 'ABD', AU: 'AU' })[S.taxCountry || 'AU'] : '';
   $$('.tabbar button').forEach((b) => {
-    const active = b.dataset.view === S.view;
+    const active = b.dataset.view === S.view || (records && b.dataset.view === 'kayit');
     b.classList.toggle('active', active);
     if (active) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
   const v = $('#view');
   if (!D.props.length && S.view !== 'ayar') { v.innerHTML = viewWelcome(); bindWelcome(); return; }
-  ({ ozet: viewOzet, kayit: viewKayit, tekrar: viewTekrar, excel: viewExcel, ayar: viewAyar, ortak: viewOrtak, vergi: viewVergi })[S.view]();
+  ({ ozet: viewOzet, kayit: viewKayit, tekrar: viewTekrar, ayar: viewAyar, ortak: viewOrtak, vergi: viewVergi })[S.view]();
   v.focus({ preventScroll: true });
 }
 
@@ -259,8 +264,7 @@ function viewOzet() {
   }).join('');
   const all = sums(txInPeriod(null));
   $('#view').innerHTML = `
-    <div class="spread"><h2>${esc(periodLabel(S.period))} ${S.period.kind === 'fy' ? '<span class="tag">AU mali yılı</span>' : ''}</h2>
-      <button class="link small" id="syncNow">${Sync.statusText()}</button></div>
+    <h2>${esc(periodLabel(S.period))} ${S.period.kind === 'fy' ? '<span class="tag">AU mali yılı</span>' : ''}</h2>
     <div class="stats">
       <div class="card stat"><div class="lbl">Gelir (AUD)</div><div class="val pos">${fmtNum(all.inA)}</div></div>
       <div class="card stat"><div class="lbl">Gider (AUD)</div><div class="val neg">${fmtNum(all.outA)}</div></div>
@@ -284,7 +288,6 @@ function viewOzet() {
     <div class="section-title">Mülkler</div>
     <div class="list">${cards}</div>
     <p class="credit">Designed by Ersin PEKDOGAN · v${APP_VERSION}</p>`;
-  $('#syncNow').onclick = () => (PCloud.connected() ? Sync.run(true) : ((S.view = 'ayar'), render()));
   $$('[data-pay]').forEach((b) => (b.onclick = () => payDue(due[+b.dataset.pay])));
   $$('[data-payall]').forEach((b) => (b.onclick = async () => {
     const k = b.dataset.payall; const items = due.filter((d) => d.key === k);
@@ -323,8 +326,12 @@ function payDue(d) {
 // ---------------- KAYITLAR ----------------
 function viewKayit() {
   if (!S.propId || !propById(S.propId)) S.propId = D.props[0].id;
+  document.documentElement.dataset.country = propById(S.propId).country;
   const months = periodMonths(S.period);
-  if (S.monthIdx === null) S.monthIdx = curMonthIdx();
+  if (S.monthIdx === null) {
+    const saved = store('lastMonth');
+    S.monthIdx = saved?.period === periodLabel(S.period) && Number.isInteger(saved.index) && months[saved.index] ? saved.index : curMonthIdx();
+  }
   const mo = months[S.monthIdx]; const p = propById(S.propId);
   const k = ymKey(mo.y, mo.m);
   const list = D.tx.filter((t) => t.propertyId === p.id && t.date.startsWith(k))
@@ -343,16 +350,48 @@ function viewKayit() {
       </tbody></table>` : '<div class="empty" style="padding:10px">Kayıt yok</div>'}</div>`;
   };
   $('#view').innerHTML = `
-    <div class="chips" id="propChips">${D.props.map((x) => `<button class="chip ${x.id === p.id ? 'active' : ''}" data-p="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+    <h2>Kayıtlar</h2>
+    <div class="home-cards">
+      ${D.props.map((home) => {
+        const totals = sums(D.tx.filter((row) => row.propertyId === home.id && row.date.startsWith(k)));
+        return `<button class="home-card" data-p="${esc(home.id)}" aria-pressed="${home.id === p.id}">
+          <span class="home-symbol" aria-hidden="true">${esc(home.icon || '🏠')}</span>
+          <strong>${esc(home.name)}</strong><span class="small muted">${HOME_FLAGS[home.country] || ''} ${fmtMoney(totals.in - totals.out, home.currency)}</span></button>`;
+      }).join('')}
+      <button class="home-card" id="openShared"><span class="home-symbol" aria-hidden="true">⇄</span><strong>Ortak</strong><span class="small muted">Gelir ve gider</span></button>
+    </div>
     <div class="chips" id="monthChips" style="margin-top:6px">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
-    <div class="spread"><h2 style="margin-top:12px">${esc(mo.name)} ${mo.y} - ${esc(p.name)}</h2><button class="btn" id="recordDocument">Belge ekle</button></div>
+    <div class="record-heading"><h2>${esc(mo.name)} ${mo.y} · ${esc(p.name)}</h2>
+      <div class="row"><button class="btn" id="recordDocument">Belge ekle</button><button class="btn" id="openRecurring">Tekrarlayan${D.recurring.some((r) => r.propertyId === p.id) ? ' kayıtlar' : ' ekle'}</button></div></div>
     <div class="grid two">${table('in')}${table('out')}</div>
+    ${(() => {
+      const documents = D.docs.filter((doc) => doc.propertyId === p.id && (doc.date?.startsWith(k) ||
+        doc.path?.startsWith(`${p.folder}/${mo.y}/${DOC_EXPENSE_DIR}/${pad(mo.m)}`)));
+      return documents.length ? `<div class="section-title">Belgeler</div><div class="card list">${documents.map((doc) =>
+        `<div class="spread"><span class="document-name">${esc(doc.filename)}</span><span class="tag ${doc.status === 'cloud' ? 'in' : 'warn'}">${doc.status === 'cloud' ? 'Eşitlendi' : doc.status === 'error' ? 'Yüklenemedi' : doc.status === 'done' ? 'Arşivlendi' : 'Yükleme bekliyor'}</span></div>`).join('')}</div>` : '';
+    })()}
     <button class="fab" id="fab" aria-label="Kayıt ekle">+</button>`;
-  $$('[data-p]').forEach((b) => (b.onclick = () => { S.propId = b.dataset.p; render(); }));
-  $$('[data-m]').forEach((b) => (b.onclick = () => { S.monthIdx = +b.dataset.m; render(); }));
+  const documentDate = todayISO().startsWith(k) ? todayISO() : `${k}-01`;
+  $$('[data-p]').forEach((b) => {
+    b.onclick = () => { S.propId = b.dataset.p; store('lastHome', S.propId); render(); };
+    b.ondragover = (event) => {
+      if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault();
+    };
+    b.ondrop = (event) => {
+      event.preventDefault();
+      const file = event.dataTransfer.files[0];
+      if (file) propertyDocumentForm(documentDate, b.dataset.p, file);
+    };
+  });
+  $('#openShared').onclick = () => { S.view = 'ortak'; render(); };
+  $('#openRecurring').onclick = () => {
+    if (D.recurring.some((r) => r.propertyId === p.id)) { S.view = 'tekrar'; render(); }
+    else recForm({ propertyId: p.id });
+  };
+  $$('[data-m]').forEach((b) => (b.onclick = () => { S.monthIdx = +b.dataset.m; store('lastMonth', { period: periodLabel(S.period), index: S.monthIdx }); render(); }));
   const act = $('#monthChips .active'); act && act.scrollIntoView({ inline: 'center', block: 'nearest' });
   $$('[data-tx]').forEach((r) => (r.onclick = () => txForm(D.tx.find((t) => t.id === r.dataset.tx))));
-  $('#recordDocument').onclick = () => propertyDocumentForm(todayISO().startsWith(k) ? todayISO() : `${k}-01`);
+  $('#recordDocument').onclick = () => propertyDocumentForm(documentDate);
   $('#fab').onclick = () => {
     const t = todayISO();
     const date = t.startsWith(k) ? t : `${k}-01`;
@@ -400,7 +439,7 @@ function txForm(init, opts = {}) {
     <div class="ratebox" id="fRateInfo">${t.rateSource ? 'Kaynak: ' + esc(t.rateSource) : ''}</div>
     ${t.monthOnly ? '<label class="checks"><span><input type="checkbox" id="fExact"> İşlemin kesin gününü doğruladım</span></label>' : ''}
     <div id="fShareBox" ${t.type === 'out' && !isEdit ? '' : 'hidden'}>
-      <label class="checks"><label><input type="checkbox" id="fShared"> Ortak gider (birden fazla eve bölüştür)</label></label>
+      <div class="checks"><label><input type="checkbox" id="fShared"> Ortak gider (birden fazla eve bölüştür)</label></div>
       <div id="fShareOpts" hidden><div class="checks" id="fShareProps"></div><div class="split-preview" id="fSplit"></div></div>
     </div>
     ${t.sharedId ? `<div class="alert">Ortak giderin bu eve düşen payı (toplam ${fmtNum(t.sharedTotal)}).</div>` : ''}
@@ -452,7 +491,7 @@ function txForm(init, opts = {}) {
     $$('#fType button', el).forEach((b) => (b.onclick = () => {
       type = b.dataset.t; t.category = '';
       $$('#fType button', el).forEach((x) => (x.className = x.dataset.t === type ? (type === 'in' ? 'on-in' : 'on-out') : ''));
-      fillCats(); $('#fShareBox', el).hidden = type !== 'out' || isEdit;
+      fillCats(); $('#fShareBox', el).hidden = (type !== 'out' && !opts.shared) || isEdit;
     }));
     $('#fProp', el).onchange = () => { updLabels(); $('#fRate', el).value = ''; loadRate(true); if (!$('#fShareOpts', el).hidden) shareUpd(); };
     $('#fDate', el).onchange = () => { $('#fRate', el).value = ''; loadRate(true); };
@@ -481,16 +520,16 @@ function txForm(init, opts = {}) {
         recurringId: t.recurringId || null, recurPeriod: t.recurPeriod || null,
       };
       if (!isEdit) base.createdBy = who(); else base.editedBy = who();
-      const sharedOn = $('#fShared', el) && $('#fShared', el).checked && !isEdit && type === 'out';
+      const sharedOn = !isEdit && (opts.shared || (type === 'out' && $('#fShared', el).checked));
       if (sharedOn) {
         const chosen = $$('#fShareProps input:checked', el).map((i) => propById(i.value));
-        if (chosen.length < 2) return toast('Ortak gider için en az 2 ev seç');
+        if (chosen.length < 2) return toast('Ortak kayıt için aynı para biriminden en az iki ev seç.');
         if (!amount) return toast('Ortak gider için tutar gerekli');
         const parts = splitAmount(amount, chosen.length); const sharedId = uid();
         const sharedEk = file ? `OG-${sharedId.slice(0, 8)}` : null;
         const records = [];
         for (let i = 0; i < chosen.length; i++) {
-          const rec = { ...base, id: uid(), propertyId: chosen[i].id, currency: chosen[i].currency, amount: parts[i], sharedId, sharedTotal: amount, sharedDesc: desc, desc: `${desc} – ortak gider (${chosen.length} ev)` };
+          const rec = { ...base, id: uid(), propertyId: chosen[i].id, currency: chosen[i].currency, amount: parts[i], sharedId, sharedTotal: amount, sharedDesc: desc, desc: `${desc} - ortak ${type === 'in' ? 'gelir' : 'gider'} (${chosen.length} ev)` };
           if (sharedEk) rec.ek = sharedEk;
           records.push({ ...rec, updatedAt: Date.now() });
         }
@@ -498,7 +537,7 @@ function txForm(init, opts = {}) {
         if (file) await attachDoc(records[0], chosen[0], file, document);
         await loadAll();
         Sync.schedule();
-        closeModal(); toast(`Ortak gider ${chosen.length} eve bölündü`); render(); return;
+        closeModal(); toast(`Ortak ${type === 'in' ? 'gelir' : 'gider'} ${chosen.length} eve bölündü`); render(); return;
       }
       const rec = { ...t, ...base, id: t.id || uid(), propertyId: p.id, currency: p.currency,
         monthOnly: !!t.monthOnly && date === t.date && !$('#fExact', el)?.checked };
@@ -530,8 +569,6 @@ function splitAmount(total, n) {
   return parts;
 }
 
-/** iPhone'da input'tan gelen File, IndexedDB'de bir süre sonra okunamaz hale gelebiliyor → baytları hemen kopyala */
-async function fileToBlob(file) { return new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' }); }
 async function checkedDocument(file) {
   if (!file || !file.size || file.size > 25 * 1024 * 1024) throw new Error('En fazla 25 MB büyüklüğünde bir belge seç.');
   const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
@@ -562,7 +599,7 @@ async function updateDocPath(docId, tx, p) {
 
 // ---------------- TEKRARLAYAN ----------------
 function viewTekrar() {
-  const groups = D.props.map((p) => {
+  const groups = D.props.filter((p) => p.id === S.propId).map((p) => {
     const rs = D.recurring.filter((r) => r.propertyId === p.id);
     return `<div class="card"><h3>${esc(p.name)}</h3>${rs.length ? rs.map((r) => {
       const rem = remainingInstallments(r);
@@ -572,11 +609,12 @@ function viewTekrar() {
         <div class="t">${fmtMoney(r.amount, p.currency)}</div></div>`;
     }).join('') : '<div class="muted small">Tekrarlayan kayıt yok</div>'}</div>`;
   }).join('');
-  $('#view').innerHTML = `<h2>Tekrarlayan kayıtlar</h2>
+  $('#view').innerHTML = `<button class="link" id="recordsBack">‹ Kayıtlar</button><h2>Tekrarlayan kayıtlar</h2>
     <p class="muted small" style="margin-top:-6px">Kira, aidat/HOA ve kredi gibi her ay tekrar edenler. Her ay Özet ekranında "bekleyen" olarak çıkar; sen "Yattı/Ödendi" dersin.</p>
     <div class="list">${groups}</div><button class="fab" id="fab" aria-label="Ekle">+</button>`;
   $$('[data-r]').forEach((x) => (x.onclick = () => recForm(D.recurring.find((r) => r.id === x.dataset.r))));
   $('#fab').onclick = () => recForm({});
+  $('#recordsBack').onclick = () => { S.view = 'kayit'; render(); };
 }
 function recForm(init) {
   const isEdit = !!init.id; const now = new Date();
@@ -618,18 +656,19 @@ function viewOrtak() {
     return `<article class="card"><div class="spread"><h3>${esc(first.sharedDesc || first.desc)}</h3><strong>${fmtNum(first.sharedTotal)} ${esc(first.currency)}</strong></div>
       <p class="muted small">${esc(first.date)}</p><div class="list">${allocations}</div></article>`;
   }).join('');
-  $('#view').innerHTML = `<div class="spread"><h2>Ortak giderler</h2><div class="row"><button class="btn" id="sharedExport">Excel indir</button><button class="btn primary" id="sharedNew">Ortak gider ekle</button></div></div>
-    <div class="grid two">${cards || '<p class="muted">Bu dönemde ortak gider yok.</p>'}</div>`;
-  $('#sharedNew').onclick = () => {
-    txForm({ type: 'out', propertyId: S.propId, date: todayISO() }, { title: 'Ortak gider ekle' });
-    const checkbox = $('#fShared');
-    checkbox.checked = true;
-    checkbox.dispatchEvent(new Event('change'));
+  $('#view').innerHTML = `<button class="link" id="recordsBack">‹ Kayıtlar</button><div class="record-heading"><h2>Ortak gelir ve giderler</h2>
+    <div class="row"><button class="btn" id="sharedIncome">Gelir ekle</button><button class="btn primary" id="sharedExpense">Gider ekle</button></div></div>
+    <div class="grid two">${cards || '<p class="muted">Bu dönemde ortak kayıt yok.</p>'}</div>`;
+  $('#recordsBack').onclick = () => { S.view = 'kayit'; render(); };
+  const openShared = (type) => {
+    txForm({ type, propertyId: S.propId, date: todayISO() }, { shared: true, title: type === 'in' ? 'Ortak gelir ekle' : 'Ortak gider ekle' });
+    $('#fShared').checked = true;
+    $('#fShareBox').hidden = false;
+    $('#fShared').dispatchEvent(new Event('change'));
+    $('#fShared').closest('label').hidden = true;
   };
-  $('#sharedExport').onclick = async () => {
-    const { wb, filename } = KiraExport.sharedWorkbook(D.props, D.tx, S.period);
-    await deliver(wb.toBlob(), filename);
-  };
+  $('#sharedIncome').onclick = () => openShared('in');
+  $('#sharedExpense').onclick = () => openShared('out');
 }
 
 function propertyOptions(properties = D.props, selected) {
@@ -654,10 +693,15 @@ function viewVergi() {
     .reduce((sum, row) => sum + Math.round(row.reportingAmount * 100), 0) / 100;
   const missing = data.rows.filter((row) => row.reportingAmount === null || row.monthOnly);
   $('#view').innerHTML = `<h2>Vergi hazırlığı</h2>
+    <div class="home-cards tax-countries">${Object.entries(RentalTax.profiles).map(([code, item]) => `
+      <button class="home-card" data-jurisdiction="${code}" aria-pressed="${code === jurisdiction}">
+        <span class="home-symbol" aria-hidden="true">${({ AU: '🇦🇺', TR: '🇹🇷', US: '🇺🇸' })[code]}</span>
+        <strong>${item.label}</strong><span class="small muted">${item.kind === 'fy' ? 'Temmuz–Haziran' : 'Ocak–Aralık'}</span>
+      </button>`).join('')}</div>
     <div class="card grid">
       <div class="fields2">
-        <label class="fld"><span>Ülke</span><select class="sel" id="taxCountry">${Object.entries(RentalTax.profiles).map(([code, item]) => `<option value="${code}" ${code === jurisdiction ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label>
         <label class="fld"><span>${profile.kind === 'fy' ? 'Mali yılın bitiş yılı' : 'Takvim yılı'}</span><input class="inp" id="taxYear" type="number" min="1900" max="2200" value="${year}"></label>
+        <p class="small muted">${profile.kind === 'fy' ? `1 Temmuz ${year - 1} – 30 Haziran ${year}` : `1 Ocak – 31 Aralık ${year}`}</p>
       </div>
       <label class="fld"><span>Mükellef / rapor etiketi</span><input class="inp" id="taxpayer" value="${esc(S.taxpayer || '')}" placeholder="Örn. Ersin veya Sibel"></label>
       <fieldset class="tax-homes"><legend>Rapora dahil evler</legend>
@@ -675,9 +719,12 @@ function viewVergi() {
       <div class="list">${missing.slice(0, 60).map((row) => `<div class="spread"><span>${esc(row.property.name)} · ${esc(row.desc)} · ${esc(row.monthOnly ? row.date.slice(0, 7) : row.date)}</span><button class="btn" data-tax-edit="${esc(row.id)}">Düzenle</button></div>`).join('')}</div></div>` : ''}
     ${data.rows.some((row) => row.type === 'foreign-tax') ? `<div class="card tax-review"><h3>Vergi ödemeleri</h3>
       <div class="list">${data.rows.filter((row) => row.type === 'foreign-tax').map((row) => `<div class="spread"><span>${esc(row.property.name)} · ${esc(row.date)} · ${fmtMoney(row.amount, row.currency)}</span><button class="btn" data-tax-edit="${esc(row.id)}">Düzenle</button></div>`).join('')}</div></div>` : ''}`;
-  $('#taxCountry').onchange = (event) => {
-    S.taxCountry = event.target.value; S.taxHomes = null; S.taxYear = null; render();
-  };
+  $$('[data-jurisdiction]').forEach((button) => {
+    button.onclick = () => {
+      if (button.dataset.jurisdiction === jurisdiction) return;
+      S.taxCountry = button.dataset.jurisdiction; S.taxHomes = null; S.taxYear = null; render();
+    };
+  });
   $('#taxYear').onchange = (event) => {
     const value = Number(event.target.value);
     if (!Number.isInteger(value) || value < 1900 || value > 2200) return toast('Geçerli bir yıl seç.');
@@ -768,14 +815,15 @@ function taxPaymentForm(properties, entry = {}) {
   });
 }
 
-function propertyDocumentForm(defaultDate = todayISO()) {
+function propertyDocumentForm(defaultDate = todayISO(), propertyId = S.propId, droppedFile = null) {
   openModal(`<h3>Belge ekle</h3>
-    <label class="fld"><span>Ev</span><select class="sel" id="docHome">${propertyOptions(D.props, S.propId)}</select></label>
+    <label class="fld"><span>Ev</span><select class="sel" id="docHome">${propertyOptions(D.props, propertyId)}</select></label>
     <div class="fields2">
       <label class="fld"><span>Belge türü</span><select class="sel" id="docKind"><option value="expense">Masraf belgesi</option><option value="contract">Kontrat veya kiracı belgesi</option></select></label>
       <label class="fld"><span>Belge tarihi</span><input class="inp" id="docDate" type="date" value="${esc(defaultDate)}"></label>
     </div>
-    <label class="fld"><span>Dosya</span><input class="inp" type="file" id="docFile" accept="image/*,application/pdf,.heic"></label>
+    ${droppedFile ? `<p class="small muted">${esc(droppedFile.name)}</p>` : ''}
+    <label class="fld"><span>${droppedFile ? 'Başka dosya seç' : 'Dosya'}</span><input class="inp" type="file" id="docFile" accept="image/*,application/pdf,.heic"></label>
     <div class="row"><button class="btn primary" id="docSave">Belgeyi ekle</button><button class="btn" id="docCancel">Vazgeç</button></div>`, (el) => {
     $('#docCancel', el).onclick = closeModal;
     $('#docSave', el).onclick = async (event) => {
@@ -786,7 +834,7 @@ function propertyDocumentForm(defaultDate = todayISO()) {
       if (!property || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Ev ve geçerli bir tarih seç.');
       button.disabled = true;
       try {
-        const file = $('#docFile', el).files[0];
+        const file = $('#docFile', el).files[0] || droppedFile;
         const document = await checkedDocument(file);
         const id = uid();
         const name = safeName(file.name.replace(/\.[^.]+$/, '')) || 'Belge';
@@ -867,119 +915,33 @@ function legacyImportForm() {
   });
 }
 
-function viewExcel() {
-  const pending = D.docs.filter((d) => d.status === 'pending' && d.hasBlob);
-  const inCloud = D.docs.filter((d) => d.status === 'cloud');
-  const broken = D.docs.filter((d) => d.status === 'error');
-  const lbl = periodLabel(S.period);
-  const pc = PCloud.connected() && PCloud.conf.folderId !== undefined;
-  $('#view').innerHTML = `<h2>Excel · ${esc(lbl)}</h2>
-    <p class="muted small" style="margin-top:-6px">Dönemi üstteki seçiciden değiştir: takvim yılı (Oca–Ara) ya da AU mali yılı (Tem–Haz).</p>
-    <div class="card"><div class="list">
-      ${D.props.map((p) => `<div class="item"><div class="t">${esc(lbl)} - ${esc(p.name)} Gelir Gider.xlsx</div><button class="btn" data-x="${p.id}">İndir</button></div>`).join('')}
-      <div class="item"><div class="t">${esc(lbl)} - ÖZET Tüm Mülkler.xlsx</div><button class="btn" id="xSum">İndir</button></div>
-    </div>
-    ${pc ? '<button class="btn primary block" id="xCloud" style="margin-top:12px">Hepsini pCloud\'a kaydet (klasör yapısıyla)</button>' : ''}
-    <button class="btn ${pc ? '' : 'primary'} block" id="xAll" style="margin-top:12px">Hepsini tek zip olarak indir (klasör yapısıyla)</button>
-    <p class="muted small">Zip içindeki klasörler Crypto'daki yapının aynısı: açıp Gayrimenkul klasörüne sürükleyebilirsin.</p></div>
-    <div class="section-title">Eski defter</div>
-    <div class="card"><button class="btn" id="legacyImport">Excel içe aktar</button></div>
-    <div class="section-title">Belgeler</div>
-    <div class="card">
-      <p style="margin-top:0">${pending.length ? `<b>${pending.length}</b> belge bu cihazda bekliyor${pc ? ' (eşitlemede pCloud\'a yüklenecek)' : ''}.` : 'Bu cihazda bekleyen belge yok.'}
-      ${broken.length ? `<br><span class="small late">${broken.length} belge cihazda bozulmuş, yeniden eklenmeli: ${broken.map((d) => esc(d.filename)).join(', ')}</span> <button class="link small" id="dBrokenClear">listeden kaldır</button>` : ''}
-      ${inCloud.length ? `<br><span class="small muted">${inCloud.length} belge pCloud'daki Kira Defteri klasörüne yüklendi; ara ara Crypto'ya taşımayı unutma.</span>` : ''}</p>
-      ${pending.slice(0, 30).map((d) => `<div class="small"><code class="path">${esc(d.path)}/${esc(d.filename)}</code></div>`).join('')}
-      <div class="row" style="margin-top:10px">
-        <button class="btn" id="dZip" ${pending.length ? '' : 'disabled'}>Belgeleri zip indir</button>
-        ${pc ? `<button class="btn" id="dUp" ${pending.length ? '' : 'disabled'}>Şimdi yükle</button>` : `<button class="btn" id="dDone" ${pending.length ? '' : 'disabled'}>Taşıdım, işaretle</button>`}
-        <button class="btn primary" id="dContract">Belge ekle</button>
-      </div>
-      <p class="muted small">${pc ? 'Yüklenen belgeler cihazdan silinir (yer ve güvenlik için).' : 'pCloud bağlanınca belgeler otomatik olarak paylaşılan klasöre gider.'}</p>
-    </div>`;
-  $$('[data-x]').forEach((b) => (b.onclick = async () => {
-    const p = propById(b.dataset.x);
-    const o = KiraExport.houseWorkbook(p, S.period, D.tx.filter((t) => t.propertyId === p.id));
-    await deliver(o.wb.toBlob(), o.filename);
-  }));
-  $('#xSum').onclick = async () => { const o = KiraExport.summaryWorkbook(D.props, D.tx, S.period); await deliver(o.wb.toBlob(), o.filename); };
-  $('#xAll').onclick = exportAllZip;
-  $('#dZip').onclick = docsZip;
-  $('#dUp') && ($('#dUp').onclick = () => Sync.run(true));
-  $('#dBrokenClear') && ($('#dBrokenClear').onclick = async () => {
-    for (const m of D.docs.filter((d) => d.status === 'error')) await softDelete('docs', await DB.get('docs', m.id));
-    render();
-  });
-  $('#xCloud') && ($('#xCloud').onclick = exportAllCloud);
-  $('#dDone') && ($('#dDone').onclick = async () => {
-    if (!(await confirmBox('Bekleyen belgeler "taşındı" olarak işaretlensin mi? (Cihazdan silinmez)'))) return;
-    for (const m of D.docs.filter((d) => d.status === 'pending')) { const d = await DB.get('docs', m.id); d.status = 'done'; d.blob = null; await save('docs', d); }
-    render();
-  });
-  $('#dContract').onclick = () => propertyDocumentForm();
-  $('#legacyImport').onclick = legacyImportForm;
-}
-async function exportAllZip() {
-  const files = []; const lbl = periodLabel(S.period);
-  const add = async (name, blob) => files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
-  for (const p of D.props) {
-    const o = KiraExport.houseWorkbook(p, S.period, D.tx.filter((t) => t.propertyId === p.id));
-    const dir = S.period.kind === 'cal' ? `${p.folder}/${S.period.year}` : `AU Mali Yıl ${lbl}`;
-    await add(`${dir}/${o.filename}`, o.wb.toBlob());
+async function syncWorkbooks(selectedPeriod) {
+  const periods = new Map([[periodLabel(selectedPeriod), selectedPeriod]]);
+  for (const entry of D.tx) {
+    const year = Number(entry.date.slice(0, 4));
+    if (year >= 1900 && year <= 2200) periods.set(String(year), { kind: 'cal', year });
   }
-  const s = KiraExport.summaryWorkbook(D.props, D.tx, S.period);
-  await add(S.period.kind === 'cal' ? s.filename : `AU Mali Yıl ${lbl}/${s.filename}`, s.wb.toBlob());
-  if (KiraExport.sharedGroups(D.tx, S.period).length) {
-    const shared = KiraExport.sharedWorkbook(D.props, D.tx, S.period);
-    await add(`Ortak Giderler/${lbl}/${shared.filename}`, shared.wb.toBlob());
+  let count = 0;
+  async function upload(path, report) {
+    await PCloud.upload(await PCloud.ensurePath(path), report.filename, report.wb.toBlob());
+    count++;
   }
-  await deliver(MiniXLSX.zip(files), `Kira Defteri ${lbl} Excel.zip`);
-}
-async function exportAllCloud() {
-  const btn = $('#xCloud'); btn.disabled = true; btn.textContent = 'Yükleniyor…';
-  try {
-    const lbl = periodLabel(S.period); let n = 0;
-    for (const p of D.props) {
-      const o = KiraExport.houseWorkbook(p, S.period, D.tx.filter((t) => t.propertyId === p.id));
-      const dir = S.period.kind === 'cal' ? `${p.folder}/${S.period.year}` : `AU Mali Yıl ${lbl}`;
-      await PCloud.upload(await PCloud.ensurePath(dir), o.filename, o.wb.toBlob()); n++;
+  for (const [label, period] of periods) {
+    const fiscal = period.kind === 'fy' ? `AU Mali Yıl ${label}` : null;
+    for (const property of D.props) {
+      const entries = D.tx.filter((entry) => entry.propertyId === property.id);
+      if (!entries.some((entry) => KiraExport.inPeriod(entry, period))) continue;
+      await upload(fiscal || `${property.folder}/${period.year}`, KiraExport.houseWorkbook(property, period, entries));
     }
-    const s = KiraExport.summaryWorkbook(D.props, D.tx, S.period);
-    await PCloud.upload(await PCloud.ensurePath(S.period.kind === 'cal' ? 'Özet' : `AU Mali Yıl ${lbl}`), s.filename, s.wb.toBlob()); n++;
-    if (KiraExport.sharedGroups(D.tx, S.period).length) {
-      const shared = KiraExport.sharedWorkbook(D.props, D.tx, S.period);
-      await PCloud.upload(await PCloud.ensurePath(`Ortak Giderler/${lbl}`), shared.filename, shared.wb.toBlob());
-      n++;
+    if (!D.tx.some((entry) => KiraExport.inPeriod(entry, period))) continue;
+    await upload(fiscal || 'Özet', KiraExport.summaryWorkbook(D.props, D.tx, period));
+    if (KiraExport.sharedGroups(D.tx, period).length) {
+      await upload(`Ortak Giderler/${label}`, KiraExport.sharedWorkbook(D.props, D.tx, period));
     }
-    toast(`${n} Excel dosyası pCloud'a kaydedildi`);
-  } catch (e) { toast('Yüklenemedi: ' + e.message, 5000); }
-  btn.disabled = false; btn.textContent = "Hepsini pCloud'a kaydet (klasör yapısıyla)";
-}
-async function docsZip() {
-  const files = [];
-  for (const m of D.docs.filter((d) => d.status === 'pending')) {
-    const d = await DB.get('docs', m.id);
-    if (d && d.blob) files.push({ name: `${d.path}/${d.filename}`, data: new Uint8Array(await d.blob.arrayBuffer()) });
   }
-  await deliver(MiniXLSX.zip(files), `Kira Defteri Belgeler ${todayISO()}.zip`);
-}
-function contractUpload(file) {
-  if (!file) return;
-  openModal(`<h3>Kontrat / kiracı belgesi</h3>
-    <label class="fld"><span>Mülk</span><select class="sel" id="cProp">${D.props.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
-    <label class="fld"><span>Yıl</span><input class="inp" id="cYear" type="number" value="${new Date().getFullYear()}"></label>
-    <label class="fld"><span>Dosya adı</span><input class="inp" id="cName" value="${esc(file.name)}"></label>
-    <div class="row" style="justify-content:flex-end"><button class="btn" id="cNo">Vazgeç</button><button class="btn primary" id="cOk">Ekle</button></div>`, (el) => {
-    $('#cNo', el).onclick = closeModal;
-    $('#cOk', el).onclick = async () => {
-      const p = propById($('#cProp', el).value);
-      await save('docs', { id: uid(), txId: null, propertyId: p.id, kind: 'contract', path: docPath(p, `${$('#cYear', el).value}-01-01`, 'contract'), filename: safeName($('#cName', el).value), mime: file.type, size: file.size, blob: await fileToBlob(file), status: 'pending', createdAt: Date.now() });
-      closeModal(); toast('Belge eklendi'); render();
-    };
-  });
+  return count;
 }
 
-// ---------------- AYARLAR ----------------
 function viewAyar() {
   $('#view').innerHTML = `<h2>Ayarlar</h2>
     <div class="card appearance">
@@ -1004,6 +966,7 @@ function viewAyar() {
       <div class="ratebox" id="aRateOut" style="margin-top:8px"></div></div>
     <div class="section-title">Yedek</div>
     <div class="card"><div class="grid">
+      <button class="btn block" id="aLegacy" ${D.props.length ? '' : 'disabled'}>Eski Excel defterini içe aktar</button>
       <button class="btn block" id="aExp">Yedeği indir (JSON, belgeler hariç)</button>
       <label class="btn block" style="text-align:center">Yedek / kurulum dosyası içe aktar<input type="file" id="aImp" accept="application/json,.json" hidden></label>
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
@@ -1029,6 +992,7 @@ function viewAyar() {
   };
   $('#aExp').onclick = exportJSON;
   $('#aImp').onchange = (e) => importJSON(e.target.files[0]);
+  $('#aLegacy').onclick = legacyImportForm;
 }
 
 function pcloudCardHTML() {
@@ -1110,6 +1074,8 @@ function propForm(init = {}) {
   const p = { name: '', country: 'TR', currency: 'TRY', folder: '', ...init };
   openModal(`<div class="spread"><h3>${isEdit ? 'Mülkü düzenle' : 'Yeni mülk'}</h3><button class="link" id="pClose">Kapat</button></div>
     <label class="fld"><span>Ad (Excel dosya adında kullanılır)</span><input class="inp" id="pName" value="${esc(p.name)}" placeholder="Örn. Buca"></label>
+    <label class="fld"><span>Kart simgesi</span><select class="sel" id="pIcon">${Object.entries(HOME_ICONS).map(([icon, label]) =>
+      `<option value="${icon}" ${icon === p.icon ? 'selected' : ''}>${icon} ${label}</option>`).join('')}</select></label>
     <div class="fields2"><label class="fld"><span>Ülke</span><select class="sel" id="pCountry">${['TR', 'ABD'].map((c) => `<option ${c === p.country ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
     <label class="fld"><span>Para birimi</span><select class="sel" id="pCur">${['TRY', 'USD'].map((c) => `<option value="${c}" ${c === p.currency ? 'selected' : ''}>${CURS[c].label}</option>`).join('')}</select></label></div>
     <label class="fld"><span>pCloud klasörü (Gayrimenkul altındaki yol)</span><input class="inp" id="pFolder" value="${esc(p.folder)}" placeholder="TR/İzmir/KİRALAMA"></label>
@@ -1120,7 +1086,7 @@ function propForm(init = {}) {
     $('#pSave', el).onclick = async () => {
       const name = $('#pName', el).value.trim(); if (!name) return toast('Ad gerekli');
       const folder = $('#pFolder', el).value.trim().replace(/^\/+|\/+$/g, '') || `${$('#pCountry', el).value}/${name}/KİRALAMA`;
-      await save('props', { ...p, id: p.id || uid(), name, country: $('#pCountry', el).value, currency: $('#pCur', el).value, folder, order: p.order ?? D.props.length });
+      await save('props', { ...p, id: p.id || uid(), name, country: $('#pCountry', el).value, currency: $('#pCur', el).value, folder, icon: $('#pIcon', el).value, order: p.order ?? D.props.length });
       closeModal(); toast('Kaydedildi'); render();
     };
     if (isEdit) $('#pDel', el).onclick = async () => {
@@ -1210,6 +1176,7 @@ const Sync = {
   },
   async run(manual) {
     if (this.busy || !PCloud.connected() || PCloud.conf.folderId === undefined) return;
+    const selectedPeriod = { ...S.period };
     this.busy = true; this.pending = false; this.error = null; clearTimeout(this.timer); refreshStatus();
     let step = 'Klasör';
     try {
@@ -1245,9 +1212,11 @@ const Sync = {
         break;
       }
       if (!committed) throw new Error('Başka bir cihaz veri dosyasını değiştirdi. Yeniden eşitle.');
+      step = 'Excel arşivi';
+      const workbooks = manual ? await syncWorkbooks(selectedPeriod) : 0;
       const c = PCloud.conf; c.lastSync = Date.now(); c.lastError = null; PCloud.conf = c;
       const de = this.docErrors || [];
-      if (manual || merged || docs || de.length) toast(`Eşitlendi${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}${de.length ? ` · ${de.length} belge yüklenemedi` : ''}`, de.length ? 5000 : 2600);
+      if (manual || merged || docs || de.length) toast(`${de.length ? 'Eşitleme tamamlanamadı' : 'Eşitlendi'}${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}${workbooks ? ` · ${workbooks} Excel güncellendi` : ''}${de.length ? ` · ${de.length} belge yüklenemedi` : ''}`, de.length ? 5000 : 3000);
     } catch (e) {
       const msg = `${step}: ${e.message}`;
       this.error = new Error(msg); console.warn(e);
@@ -1262,7 +1231,12 @@ const Sync = {
 };
 function strHash(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ':' + str.length; }
 function refreshStatus() {
-  const b = $('#syncNow'); if (b) b.textContent = Sync.statusText();
+  const b = $('#syncNow');
+  if (b) {
+    b.disabled = Sync.busy;
+    b.textContent = Sync.busy ? 'Eşitleniyor…' : 'Eşitle';
+    b.title = Sync.statusText();
+  }
   if (Sync.busy || !$('#modal').classList.contains('hidden')) return;
   if (S.view === 'ayar') { const c = $('#pcCard'); if (c && !c.contains(document.activeElement)) { c.innerHTML = pcloudCardHTML(); bindPcloudCard(); } }
   else if (D.props.length) render();
@@ -1276,6 +1250,10 @@ async function init() {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch {}
   await loadAll();
   buildPeriodSelect();
+  $('#syncNow').onclick = () => {
+    if (PCloud.connected() && PCloud.conf.folderId !== undefined) Sync.run(true);
+    else { S.view = 'ayar'; render(); }
+  };
   $$('.tabbar button').forEach((b) => (b.onclick = () => { S.view = b.dataset.view; render(); }));
   render();
   if (justConnected) {

@@ -229,11 +229,11 @@
 
   function sharedWorkbook(properties, transactions, period) {
     const wb = new Workbook();
-    const ws = wb.addSheet('ORTAK GİDERLER');
+    const ws = wb.addSheet('ORTAK KAYITLAR');
     const label = periodLabel(period);
-    ws.merge('A1:H1');
-    ws.set('A1', `${label} · Ortak giderler`, S.title);
-    ['Tarih', 'Açıklama', 'Ortak gider ID', 'Para birimi', 'Fatura toplamı', 'Ev', 'Evin payı', 'Ek']
+    ws.merge('A1:I1');
+    ws.set('A1', `${label} · Ortak gelir ve giderler`, S.title);
+    ['Tarih', 'Açıklama', 'Ortak kayıt ID', 'Para birimi', 'Toplam', 'Ev', 'Evin payı', 'Ek', 'Tür']
       .forEach((header, index) => ws.set(`${col(index + 1)}3`, header, S.header));
     let row = 4;
     for (const parts of sharedGroups(transactions, period)) {
@@ -246,11 +246,12 @@
         ws.set(`F${row}`, properties.find((p) => p.id === tx.propertyId)?.name || '?', S.text);
         ws.set(`G${row}`, Number(tx.amount), S.moneyIn);
         if (tx.ek) ws.set(`H${row}`, tx.ek, S.text);
+        ws.set(`I${row}`, tx.type === 'in' ? 'Gelir' : 'Gider', S.text);
         row++;
       }
     }
-    if (row === 4) ws.set('A4', 'Bu dönemde ortak gider yok.', S.note);
-    [14, 36, 39, 15, 17, 20, 16, 12].forEach((width, index) => ws.width(index + 1, width));
+    if (row === 4) ws.set('A4', 'Bu dönemde ortak kayıt yok.', S.note);
+    [14, 36, 39, 15, 17, 20, 16, 12, 10].forEach((width, index) => ws.width(index + 1, width));
     return { wb, filename: `${label} - Ortak Giderler.xlsx` };
   }
 
