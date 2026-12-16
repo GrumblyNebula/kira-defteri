@@ -2,15 +2,15 @@
 
 const RentalTax = (() => {
   const profiles = {
-    AU: { label: 'Avustralya', currency: 'AUD', kind: 'fy', countries: ['ABD', 'TR'] },
-    US: { label: 'ABD', currency: 'USD', kind: 'cal', countries: ['ABD'] },
+    AU: { label: 'Avustralya', currency: 'AUD', kind: 'fy', countries: ['US', 'TR', 'AU'] },
+    US: { label: 'ABD', currency: 'USD', kind: 'cal', countries: ['US'] },
     TR: { label: 'Türkiye', currency: 'TRY', kind: 'cal', countries: ['TR'] },
   };
 
   function report(properties, entries, jurisdiction, year) {
     const config = profiles[jurisdiction];
     const period = { kind: config.kind, year };
-    const propertyIndex = new Map(properties.filter((p) => config.countries.includes(p.country)).map((p) => [p.id, p]));
+    const propertyIndex = new Map(properties.filter((p) => config.countries.includes(Countries.normalize(p.country))).map((p) => [p.id, p]));
     const rows = entries.filter((entry) => propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
       .map((entry) => {
         const property = propertyIndex.get(entry.propertyId);

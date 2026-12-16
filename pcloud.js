@@ -11,6 +11,8 @@
     set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
 
+  const API_HOSTS = ['api.pcloud.com', 'eapi.pcloud.com'];
+  const randomState = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
   class PCError extends Error { constructor(code, msg) { super(`pCloud ${code}: ${msg}`); this.code = code; } }
 
   const PC = {
@@ -21,7 +23,7 @@
     redirectUri() { return new URL('./', location.href).href.split('#')[0].split('?')[0]; },
 
     login() {
-      const state = Math.random().toString(36).slice(2);
+      const state = randomState();
       ls.set('pcloudState', state);
       const u = new URL('https://my.pcloud.com/oauth2/authorize');
       u.searchParams.set('client_id', CLIENT_ID);
@@ -36,20 +38,27 @@
       const h = new URLSearchParams(location.hash.slice(1));
       history.replaceState(null, '', location.pathname + location.search);
       const want = ls.get('pcloudState'); ls.set('pcloudState', null);
-      if (want && h.get('state') !== want) throw new Error('Giriş doğrulanamadı (state uyuşmuyor). Tekrar dene.');
+      // Bu cihazda başlatılmamış bir giriş dönüşünü asla kabul etme (başkasının hazırladığı bağlantıya karşı koruma)
+      if (!want || h.get('state') !== want) throw new Error('Giriş doğrulanamadı. Ayarlar > pCloud ile bağlan üzerinden tekrar dene.');
       const host = h.get('hostname') || (h.get('locationid') === '2' ? 'eapi.pcloud.com' : 'api.pcloud.com');
-      this.conf = { token: h.get('access_token'), host, uid: h.get('uid'), connectedAt: Date.now() };
+      const token = h.get('access_token');
+      if (!API_HOSTS.includes(host)) throw new Error('Beklenmeyen pCloud sunucusu: ' + host);
+      if (!token || !/^[A-Za-z0-9._~-]{10,}$/.test(token)) throw new Error('pCloud geçersiz bir anahtar döndürdü. Tekrar dene.');
+      this.conf = { token, host, uid: h.get('uid'), connectedAt: Date.now() };
       return true;
     },
     disconnect() { this.conf = {}; this._ids = {}; },
 
     async call(method, params = {}, body) {
       const c = this.conf; if (!c.token) throw new Error('pCloud bağlı değil');
+      if (!API_HOSTS.includes(c.host)) throw new Error('pCloud sunucusu geçersiz; bağlantıyı kesip yeniden bağlan.');
       const u = new URL(`https://${c.host}/${method}`);
       for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) u.searchParams.set(k, v);
       u.searchParams.set('access_token', c.token);
-      const r = await fetch(u.href, body ? { method: 'POST', body, referrerPolicy: 'no-referrer' } : { referrerPolicy: 'no-referrer' });
-      const j = await r.json();
+      let r;
+      try { r = await fetch(u.href, body ? { method: 'POST', body, referrerPolicy: 'no-referrer', cache: 'no-store' } : { referrerPolicy: 'no-referrer', cache: 'no-store' }); }
+      catch (e) { throw new Error(`pCloud'a ulaşılamadı (${method}): ${e.message}`); }
+      let j; try { j = await r.json(); } catch { throw new Error(`pCloud beklenmeyen yanıt verdi (${method}, HTTP ${r.status})`); }
       if (j.result !== 0) {
         if (j.result === 2094 || j.result === 1000 || j.result === 2000) { /* geçersiz token */ }
         throw new PCError(j.result, j.error || 'bilinmeyen hata');
@@ -92,7 +101,25 @@
       return j.metadata[0];
     },
     /** Okuma yöntemleri — sırayla denenir; çalışan hatırlanır */
-    bridge() { const b = ls.get('workerUrl'); return b ? String(b).replace(/\/+$/, '') : ''; },
+    bridge() {
+      const b = ls.get('workerUrl'); if (!b) return '';
+      try { const u = new URL(String(b)); return u.protocol === 'https:' ? (u.origin + u.pathname).replace(/\/+$/, '') : ''; } catch { return ''; }
+    },
+    /** Dosyayı bayt olarak oku (köprü üzerinden; tarayıcıdan doğrudan okuma pCloud'da engelli) */
+    async readBytes(fileid, maxBytes = 100 * 1024 * 1024) {
+      const b = PC.bridge(); if (!b) throw new Error('Köprü adresi girilmedi (Ayarlar > Köprü ve kurlar)');
+      if (!Number.isSafeInteger(Number(fileid))) throw new Error('Geçersiz dosya numarası');
+      const c = PC.conf;
+      const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${Number(fileid)}`, { headers: { Authorization: 'Bearer ' + c.token }, referrerPolicy: 'no-referrer', cache: 'no-store' });
+      if (!r.ok || !r.body) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+      const reader = r.body.getReader(); const chunks = []; let n = 0;
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        n += value.length; if (n > maxBytes) { await reader.cancel(); throw new Error('Dosya beklenenden büyük'); }
+        chunks.push(value);
+      }
+      return new Uint8Array(await new Blob(chunks).arrayBuffer());
+    },
     readMethods: {
       async kopru(fileid) {
         const b = PC.bridge(); if (!b) throw new Error('köprü adresi girilmedi');

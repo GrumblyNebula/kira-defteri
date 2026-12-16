@@ -45,7 +45,11 @@
       if (t) {
         ws.set(`${L(0)}${r}`, { date: t.date }, S.dateIn);
         ws.set(`${L(1)}${r}`, t.category || '', S.text);
-        ws.set(`${L(2)}${r}`, t.desc, S.text);
+        const category = (t.category || '').trim();
+        const description = (t.desc || '').trim();
+        const label = category && description && category.localeCompare(description, 'tr', { sensitivity: 'base' }) !== 0
+          ? `${category} - ${description}` : description || category;
+        ws.set(`${L(2)}${r}`, label, S.text);
         if (t.amount === null || t.amount === undefined || t.amount === '') ws.set(`${L(3)}${r}`, null, S.todo);
         else ws.set(`${L(3)}${r}`, Number(t.amount), S.moneyIn);
         if (t.rate) ws.set(`${L(4)}${r}`, Number(t.rate), S.rateIn); else ws.set(`${L(4)}${r}`, null, S.rateIn);

@@ -1,8 +1,8 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.5.0';
-const FILES = ['./', 'index.html', 'styles.css', 'theme.js', 'app.js', 'xlsx.js', 'export.js', 'pcloud.js', 'cloud-documents.js', 'import-xlsx.js', 'tax.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'kira-defteri-v0.7.0';
+const FILES = ['./', 'index.html', 'styles.css', 'theme.js', 'app.js', 'xlsx.js', 'export.js', 'pcloud.js', 'cloud-documents.js', 'import-xlsx.js', 'countries.js', 'tax.js', 'icons.js', 'manifest.webmanifest',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 const SHELL = new Set(FILES.map((file) => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', (e) => {

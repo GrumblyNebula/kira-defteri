@@ -83,10 +83,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .document-name { overflow-wrap: anywhere; min-width: 0; }
 .tax-countries { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :root[data-country="TR"] { --country-tint: #f5d9df; }
-:root[data-country="ABD"] { --country-tint: #dbe5ff; }
+:root[data-country="US"] { --country-tint: #dbe5ff; }
 :root[data-country="AU"] { --country-tint: #d7e8f6; }
 :root[data-theme="dark"][data-country="TR"] { --country-tint: #3c1f2c; }
-:root[data-theme="dark"][data-country="ABD"] { --country-tint: #212e56; }
+:root[data-theme="dark"][data-country="US"] { --country-tint: #212e56; }
 :root[data-theme="dark"][data-country="AU"] { --country-tint: #19334b; }
 html[data-country]:not([data-country=""]) body {
   background: radial-gradient(ellipse at top right, var(--country-tint, var(--bg)), transparent 70%),
@@ -146,7 +146,12 @@ input.inp[type="file"]::file-selector-button {
   padding: 9px 11px; margin-inline-end: 10px; font: inherit; cursor: pointer;
 }
 label.fld > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
-.fields2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.fields2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+.fields2 > * { min-width: 0; }
+.fields2 .inp, .fields2 .sel { min-width: 0; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 540px) {
+  .transaction-date { grid-template-columns: minmax(0, 1fr); }
+}
 
 .ledger { border-collapse: collapse; width: 100%; font-size: 14px; }
 .ledger th, .ledger td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -278,3 +283,32 @@ code.path { font-size: 12px; word-break: break-all; background: var(--bg); paddi
   .fab { right: 32px; bottom: 28px; }
   .toast { left: calc(50% + var(--sidebar-width) / 2); bottom: 28px; }
 }
+
+/* ---- v0.6.0: SVG ev ikonları, ülke rozetleri, ikon seçici ---- */
+.home-symbol { color: var(--brand); }
+.home-symbol svg, .mini-ico svg, .icon-pick svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.home-card[aria-pressed="true"] .home-symbol { background: var(--brand); color: var(--card); }
+.mini-ico { display: inline-grid; vertical-align: -4px; margin-right: 6px; color: var(--brand); }
+.mini-ico svg { width: 18px; height: 18px; }
+.home-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cbadge { display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; padding: 2px 6px; border-radius: 6px; vertical-align: middle; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.cb-US { background: #dbe5ff; color: #1d3fa6; }
+.cb-TR { background: #fbdde2; color: #b0172f; }
+.cb-AU { background: #d3efe3; color: #0b6b4a; }
+:root[data-theme="dark"] .cb-US { background: #22305a; color: #a9c1ff; }
+:root[data-theme="dark"] .cb-TR { background: #4a1d27; color: #ffb3c0; }
+:root[data-theme="dark"] .cb-AU { background: #163d31; color: #8fe0bd; }
+.tax-countries .home-symbol { background: transparent; width: auto; }
+.tax-countries .cbadge { font-size: 13px; padding: 5px 9px; border-radius: 8px; }
+.icon-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; border: 0; padding: 0; margin: 0 0 12px; }
+.icon-pick legend { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 6px; padding: 0; }
+.icon-pick label { cursor: pointer; }
+.icon-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.icon-pick span { display: grid; place-items: center; height: 46px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: var(--card); }
+.icon-pick input:checked + span { border-color: var(--brand); color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.icon-pick input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+.section-title.spread { display: flex; justify-content: space-between; align-items: center; }
+.section-title .btn.small { text-transform: none; letter-spacing: 0; }
+.due.clickable { cursor: pointer; }
+.rem-all { margin-top: 8px; }
+.rem-all summary { cursor: pointer; padding: 6px 0; }

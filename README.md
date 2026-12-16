@@ -11,6 +11,19 @@ Kişisel kira gelir/gider takibi (PWA): iPhone ve Windows'ta tarayıcıdan çal�
 
 Designed by Ersin PEKDOGAN
 
+## Sürüm 0.7.0
+
+- **Hatırlatmalar:** Özet ekranında yaklaşan hatırlatmalar. Kira vadeden 3 gün sonra (yatmadıysa), kredi ve diğer tekrarlayan giderler ödeme günü (ödenmediyse), DASK/sigorta/kontrat gibi elle eklenen hatırlatmalar kendi gününde (tek sefer, her ay veya her yıl).
+- **Google e-postası:** Ayarlar > Google hatırlatmaları. Liste Apps Script web uygulamasına gönderilir, her sabah 09:00'da (Adelaide) e-posta gelir. Sadece kısa metin ve tarih gider, tutar gitmez. Apps Script kodu ayrı dağıtılır (Kod.gs).
+
+## Sürüm 0.6.0
+
+- Ülkeler tek tabloda: **US**, **TR**, **AU**. Eski kayıtlardaki "ABD" otomatik olarak US'ye çevrilir. Mülk formunda üç ülke ve AUD para birimi seçilebilir; kayıtlı evlerde para birimi kilitlidir.
+- Yeni uygulama ikonu, ev kartlarında her cihazda aynı görünen çizgi ikonlar ve renkli ülke rozetleri (emoji bayraklar Windows'ta görünmüyordu).
+- Güvenlik: pCloud giriş dönüşü yalnızca bu cihazda başlatılan girişlerde ve yalnızca pCloud sunucularıyla kabul edilir; köprü adresi https olmak zorunda.
+- Vergi paketi pCloud'daki belgeleri köprü üzerinden indirir.
+- Beklenmeyen hatalar ekranda gösterilir; tarihi bozuk kayıtlar uygulamayı çökertmez.
+
 ## Sürüm 0.5.0
 
 - Telefon ve PC menüsünde **Özet**, **Kayıtlar**, **Vergi** ve **Ayarlar** bulunur.
