@@ -11,6 +11,16 @@ Kişisel mülk gelir/gider takibi (PWA; eski adı Kira Defteri): iPhone ve Windo
 
 Designed by Ersin PEKDOGAN
 
+## Sürüm 0.9.0
+
+- **Planlı kayıtlar:** Tekrarlayan kalemler gelecek aylarda da görünür (soluk, "planlı"). Kutuyu işaretleyince kayıt işaretlenen günün tarihi ve kuruyla oluşur; o ayın e-posta hatırlatması düşer.
+- **Kur tahmini:** Son 12 ayın ECB kurlarından aylık eğilim. Planlı kalemlerde ≈ AUD, Özet'te "Beklenen" bölümü. Kayda asla tahmini kur yazılmaz; vergi raporuna girmez.
+- **Excel:** Ev dosyalarında TAHMİN sayfası, ÖZET'te "≈ beklenen net" ve "≈ yıl sonu net" sütunları (gri).
+- **Belgeler:** Belge listesinde ⋯ menüsü: sil veya başka mülke taşı. pCloud'daki dosya eşitlemede silinir/taşınır; Crypto'ya taşınanlara dokunulmaz.
+- **Sıralama:** Kayıtlar > Sırala ile kartları sürükle-bırak; sıra her yerde geçerli ve eşitlenir.
+- **Ortak gider:** Ayrı "Ortak" kartı kalktı. ABD evine gider girerken "Diğer ABD evleriyle bölüştür"; eşit ya da elle pay.
+- **Ülke renkleri:** Bayrak şeridi kalktı. Kartlar her zaman ülke renginde; mülk seçilince üst çubuk ve düğmeler o renge döner.
+
 ## Sürüm 0.8.0
 
 - **Ad:** Mülk Defteri. GitHub adresi ve pCloud klasörü değişmedi; uygulama "Mülk Defteri" ve "Kira Defteri" klasör adlarının ikisini de tanır.

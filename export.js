@@ -80,7 +80,7 @@
   }
 
   /** Bir evin dosyası. txs: o evin tüm aktif kayıtları */
-  function houseWorkbook(prop, period, txs) {
+  function houseWorkbook(prop, period, txs, plan, planNote) {
     const pb = PB[prop.currency] || prop.currency;
     const months = periodMonths(period);
     const label = periodLabel(period);
@@ -121,7 +121,38 @@
     'BCDEFG'.split('').forEach((c) => ws.set(`${c}16`, { f: `SUM(${c}4:${c}15)` }, S.totalMoney));
     [14, 15, 15, 15, 15, 15, 15].forEach((w, i) => ws.width(1 + i, w));
     ws.set('A18', 'Yeşil = aylık sayfalardan gelen bağlantı.', S.note);
+    if (plan && plan.length) planSheet(wb, `${label} – ${prop.name}`, pb, plan, planNote);
     return { wb, filename: T(`${label} - ${prop.name} Gelir Gider.xlsx`) };
+  }
+
+  /** TAHMİN: henüz onaylanmamış tekrarlayan kalemler, tahmini kurla. Aylık sayfalara ve YILLIK'a girmez. */
+  function planSheet(wb, title, pb, plan, planNote) {
+    const ws = wb.addSheet('TAHMİN');
+    ws.freeze = 'A5';
+    ws.merge('A1:H1');
+    ws.set('A1', `${title} – ${T('TAHMİN (onaylanmamış kalemler)')}`, S.title);
+    ws.set('A2', planNote || T('≈ tahmini kur'), S.note);
+    ['VADE', 'TÜR', 'KATEGORİ', 'AÇIKLAMA', `MEBLAĞ (${pb})`, `≈ KUR ${pb}→AUD`, '≈ AUD', 'DURUM']
+      .forEach((h, i) => ws.set(`${col(1 + i)}4`, h, S.header));
+    let r = 5;
+    for (const x of plan) {
+      ws.set(`A${r}`, { date: x.dueDate }, S.estDate);
+      ws.set(`B${r}`, x.type === 'in' ? 'Gelir' : 'Gider', S.estText);
+      ws.set(`C${r}`, x.category || '', S.estText);
+      ws.set(`D${r}`, x.desc || '', S.estText);
+      ws.set(`E${r}`, x.type === 'in' ? Number(x.amount) : -Number(x.amount), S.estMoney);
+      ws.set(`F${r}`, x.rate ? Number(x.rate.toFixed(6)) : null, S.estRate);
+      ws.set(`G${r}`, { f: `IF(F${r}="","",E${r}*F${r})` }, S.estMoney);
+      ws.set(`H${r}`, x.state || 'planlı', S.estText);
+      r++;
+    }
+    const last = r - 1;
+    ws.set(`A${r}`, 'TOPLAM', S.totalLabel);
+    ['B', 'C', 'D', 'F', 'H'].forEach((c) => ws.set(`${c}${r}`, null, S.totalLabel));
+    ws.set(`E${r}`, { f: `SUM(E5:E${last})` }, S.estTotal);
+    ws.set(`G${r}`, { f: `SUM(G5:G${last})` }, S.estTotal);
+    ws.set(`A${r + 2}`, 'Gri = tahmin. Gelir artı, gider eksi yazılır. Onaylanınca gerçek kayıt olur ve gerçek günün kuruyla aylık sayfaya geçer.', S.note);
+    [12, 8, 18, 36, 16, 16, 14, 10].forEach((w, i) => ws.width(1 + i, w));
   }
 
   function inPeriod(t, period) {
@@ -145,15 +176,16 @@
   const r2 = (x) => Math.round(x * 100) / 100;
 
   /** Tüm mülkler ÖZET dosyası */
-  function summaryWorkbook(props, allTx, period) {
+  function summaryWorkbook(props, allTx, period, plans, planNote) {
     const label = periodLabel(period);
     const months = periodMonths(period);
     const wb = new Workbook();
     const ws = wb.addSheet('ÖZET');
     ws.freeze = 'A4';
-    ws.merge('A1:I1');
+    const est = !!plans;
+    ws.merge(est ? 'A1:K1' : 'A1:I1');
     ws.set('A1', `${label} – TÜM MÜLKLER ÖZETİ`, S.title);
-    ['EV', 'ÜLKE', 'PARA BİRİMİ', 'GELİR', 'GİDER', 'NET', 'GELİR (AUD)', 'GİDER (AUD)', 'NET (AUD)']
+    ['EV', 'ÜLKE', 'PARA BİRİMİ', 'GELİR', 'GİDER', 'NET', 'GELİR (AUD)', 'GİDER (AUD)', 'NET (AUD)', ...(est ? ['≈ BEKLENEN NET (AUD)', '≈ YIL SONU NET (AUD)'] : [])]
       .forEach((h, i) => ws.set(`${col(1 + i)}3`, h, S.header));
     let r = 4;
     const sums = props.map((p) => summarize(p, allTx.filter((t) => t.propertyId === p.id), period));
@@ -168,6 +200,11 @@
       ws.set(`G${r}`, r2(s.gelirA), S.moneyIn);
       ws.set(`H${r}`, r2(s.giderA), S.moneyIn);
       ws.set(`I${r}`, { f: `G${r}-H${r}` }, S.money);
+      if (est) {
+        const pl = plans[p.id] || [];
+        ws.set(`J${r}`, r2(pl.reduce((a, x) => a + (x.rate ? (x.type === 'in' ? 1 : -1) * x.amount * x.rate : 0), 0)), S.estMoney);
+        ws.set(`K${r}`, { f: `I${r}+J${r}` }, S.estMoney);
+      }
       r++;
     });
     const last = r - 1;
@@ -177,14 +214,16 @@
       ws.set(`A${r}`, `TOPLAM ${pb}`, S.totalLabel);
       ws.set(`B${r}`, null, S.totalLabel);
       ws.set(`C${r}`, pb, S.totalLabel);
-      'DEFGHI'.split('').forEach((c) => ws.set(`${c}${r}`, { f: `SUMIF($C$4:$C$${last},"${pb}",${c}4:${c}${last})` }, S.totalMoney));
+      (est ? 'DEFGHIJK' : 'DEFGHI').split('').forEach((c) => ws.set(`${c}${r}`, { f: `SUMIF($C$4:$C$${last},"${pb}",${c}4:${c}${last})` }, 'JK'.includes(c) ? S.estTotal : S.totalMoney));
       r++;
     }
     ws.set(`A${r}`, 'GENEL TOPLAM (AUD)', S.grandLabel);
     'BCDEF'.split('').forEach((c) => ws.set(`${c}${r}`, null, S.grandLabel));
     'GHI'.split('').forEach((c) => ws.set(`${c}${r}`, { f: `SUM(${c}4:${c}${last})` }, S.grandMoney));
+    if (est) 'JK'.split('').forEach((c) => ws.set(`${c}${r}`, { f: `SUM(${c}4:${c}${last})` }, S.estTotal));
     ws.set(`A${r + 2}`, 'Mavi değerler her evin dosyasındaki toplamlardır. TL ve USD birbiriyle toplanmaz; ortak para birimi AUD\'dir.', S.note);
-    [22, 8, 12, 15, 15, 15, 15, 15, 15].forEach((w, i) => ws.width(1 + i, w));
+    if (est) ws.set(`A${r + 3}`, 'Gri sütunlar tahmindir (onaylanmamış tekrarlayan kalemler). ' + (planNote || ''), S.note);
+    [22, 8, 12, 15, 15, 15, 15, 15, 15, 18, 18].slice(0, est ? 11 : 9).forEach((w, i) => ws.width(1 + i, w));
 
     // AYLIK NET (AUD)
     const w2 = wb.addSheet('AYLIK NET (AUD)');
