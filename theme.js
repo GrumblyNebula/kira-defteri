@@ -2,7 +2,7 @@ const Appearance = (() => {
   const key = 'kira-defteri.appearance';
   const system = matchMedia('(prefers-color-scheme: dark)');
   const choices = ['system', 'light', 'dark', 'glass', 'glass-light', 'glass-dark'];
-  let preference = 'system';
+  let preference = 'glass'; // varsayılan: cam · cihaz ayarı
   try {
     const stored = localStorage.getItem(key);
     if (choices.includes(stored)) preference = stored;

@@ -11,6 +11,17 @@ Kişisel mülk gelir/gider takibi (PWA; eski adı Kira Defteri): iPhone ve Windo
 
 Designed by Ersin PEKDOGAN
 
+## Sürüm 0.10.0
+
+- **Dinamik kayıtlar:** Tarihi gelecekte olan kayıt onay bekler (kutuyla onaylanır; tarih = işaretlenen gün). Onaylanmazsa gelirde 3 gün sonra, giderde o gün hatırlatma gelir. Onay bekleyenler toplamlara, Excel aylık sayfalarına ve vergiye girmez; TAHMİN sayfasında görünür.
+- **Kurlar kendiliğinden:** Gelecek tarihe ≈ tahmini kur, tarih gelince gerçek kur. Tarih değişince kur yeniden alınır. Elle girilen kura dokunulmaz. Özet'te eksik kurlar listelenir, "Kurları tamamla" düğmesi.
+- **Tekrarlayan değişince:** "Hangi aydan itibaren?" sorusu; o aydan sonraki kayıtlar güncellenir.
+- **Özet:** Yaklaşan kiralar / son yatanlar, Gerçek–Projeksiyon anahtarı, ülke ve mülk filtresi, Gelir/Gider/Net detayı, "Mülkler" listesi türe göre sıralı.
+- **Kayıtlar:** Klasör yapısı; mülke dokununca sayfası açılır, ‹ Geri veya soldan kaydırma. Ülke rengi sadece mülk sayfasında.
+- **Dönem seçici:** Kaydırmalı yıl çarkı (takvim yılı / AU mali yılı).
+- **Veri girişi:** Bugün/Dün/Vade günü, açıklama önerileri, son kayıttan kopyala, tutarda toplama (1250+340), kur "Ayrıntılar" altında.
+- **Ekran:** Varsayılan tema Cam · cihaz ayarı; yana taşma ve iPhone yakınlaştırması giderildi (TR/EN, 320–1280 px test edildi).
+
 ## Sürüm 0.9.0
 
 - **Planlı kayıtlar:** Tekrarlayan kalemler gelecek aylarda da görünür (soluk, "planlı"). Kutuyu işaretleyince kayıt işaretlenen günün tarihi ve kuruyla oluşur; o ayın e-posta hatırlatması düşer.

@@ -11,7 +11,7 @@ const RentalTax = (() => {
     const config = profiles[jurisdiction];
     const period = { kind: config.kind, year };
     const propertyIndex = new Map(properties.filter((p) => config.countries.includes(Countries.normalize(p.country))).map((p) => [p.id, p]));
-    const rows = entries.filter((entry) => propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
+    const rows = entries.filter((entry) => !entry.pending && propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
       .map((entry) => {
         const property = propertyIndex.get(entry.propertyId);
         const currency = entry.currency || property.currency;

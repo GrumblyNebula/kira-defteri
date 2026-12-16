@@ -81,6 +81,7 @@
 
   /** Bir evin dosyası. txs: o evin tüm aktif kayıtları */
   function houseWorkbook(prop, period, txs, plan, planNote) {
+    txs = txs.filter((t) => !t.pending); // onay bekleyenler TAHMİN sayfasında
     const pb = PB[prop.currency] || prop.currency;
     const months = periodMonths(period);
     const label = periodLabel(period);
@@ -177,6 +178,7 @@
 
   /** Tüm mülkler ÖZET dosyası */
   function summaryWorkbook(props, allTx, period, plans, planNote) {
+    allTx = allTx.filter((t) => !t.pending);
     const label = periodLabel(period);
     const months = periodMonths(period);
     const wb = new Workbook();
@@ -265,7 +267,7 @@
 
   function sharedGroups(transactions, period) {
     const groups = new Map();
-    for (const tx of transactions.filter((t) => t.sharedId && inPeriod(t, period)).sort(sortTx)) {
+    for (const tx of transactions.filter((t) => t.sharedId && !t.pending && inPeriod(t, period)).sort(sortTx)) {
       if (!groups.has(tx.sharedId)) groups.set(tx.sharedId, []);
       groups.get(tx.sharedId).push(tx);
     }
