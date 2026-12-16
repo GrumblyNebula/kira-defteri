@@ -3,7 +3,9 @@
 (function (global) {
   'use strict';
   const { Workbook, S, col } = global.MiniXLSX;
-  const AYLAR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  const AYLAR = global.I18N ? global.I18N.months() : ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  const T = (s) => (global.I18N ? global.I18N.t(s) : s);
+  const LOC = () => (global.I18N ? global.I18N.locale() : 'tr-TR');
   const PB = { TRY: 'TL', USD: 'USD', AUD: 'AUD' };
   const SLOTS = 10, FIRST = 4;
   const HDR = ['TARİH', 'KATEGORİ', 'AÇIKLAMA', 'MEBLAĞ', 'KUR', 'AUD', 'BELGE'];
@@ -45,7 +47,7 @@
       if (t) {
         ws.set(`${L(0)}${r}`, { date: t.date }, S.dateIn);
         ws.set(`${L(1)}${r}`, t.category || '', S.text);
-        const category = (t.category || '').trim();
+        const category = T((t.category || '').trim());
         const description = (t.desc || '').trim();
         const label = category && description && category.localeCompare(description, 'tr', { sensitivity: 'base' }) !== 0
           ? `${category} - ${description}` : description || category;
@@ -88,7 +90,7 @@
       const ws = wb.addSheet(mo.name);
       ws.landscape = true; ws.freeze = 'A4';
       ws.merge('A1:O1');
-      ws.set('A1', `${mo.name.toLocaleUpperCase('tr-TR')} ${mo.y} – ${prop.name}`, S.title);
+      ws.set('A1', `${mo.name.toLocaleUpperCase(LOC())} ${mo.y} – ${prop.name}`, S.title);
       const k = key(mo.y, mo.m);
       const mine = txs.filter((t) => ym(t) === k).sort(sortTx);
       const t1 = block(ws, 1, 'GELİR', S.inHeader, pb, mine.filter((t) => t.type === 'in'));
@@ -102,7 +104,7 @@
     // YILLIK
     const ws = wb.addSheet('YILLIK');
     ws.merge('A1:G1');
-    ws.set('A1', `${label} – ${prop.name} – ${period.kind === 'cal' ? 'YILLIK ÖZET' : 'AU MALİ YIL ÖZETİ'}`, S.title);
+    ws.set('A1', `${label} – ${prop.name} – ${T(period.kind === 'cal' ? 'YILLIK ÖZET' : 'AU MALİ YIL ÖZETİ')}`, S.title);
     ['AY', `GELİR (${pb})`, `GİDER (${pb})`, `NET (${pb})`, 'GELİR (AUD)', 'GİDER (AUD)', 'NET (AUD)']
       .forEach((h, i) => ws.set(`${col(1 + i)}3`, h, S.header));
     totals.forEach((t, i) => {
@@ -119,7 +121,7 @@
     'BCDEFG'.split('').forEach((c) => ws.set(`${c}16`, { f: `SUM(${c}4:${c}15)` }, S.totalMoney));
     [14, 15, 15, 15, 15, 15, 15].forEach((w, i) => ws.width(1 + i, w));
     ws.set('A18', 'Yeşil = aylık sayfalardan gelen bağlantı.', S.note);
-    return { wb, filename: `${label} - ${prop.name} Gelir Gider.xlsx` };
+    return { wb, filename: T(`${label} - ${prop.name} Gelir Gider.xlsx`) };
   }
 
   function inPeriod(t, period) {
@@ -187,7 +189,7 @@
     // AYLIK NET (AUD)
     const w2 = wb.addSheet('AYLIK NET (AUD)');
     w2.merge('A1:N1');
-    w2.set('A1', `${label} – AYLIK NET (AUD)`, S.title);
+    w2.set('A1', `${label} – ${T('AYLIK NET (AUD)')}`, S.title);
     ['EV', ...months.map((m) => m.name.slice(0, 3)), 'TOPLAM'].forEach((h, i) => w2.set(`${col(1 + i)}3`, h, S.header));
     r = 4;
     props.forEach((p, i) => {
@@ -219,7 +221,7 @@
     }
     if (!shared.length) { w3.set('A4', 'Bu dönemde ortak gider yok.', S.note); }
     [12, 38, 12, 12, 10, 12].forEach((w, i) => w3.width(1 + i, w));
-    return { wb, filename: `${label} - ÖZET Tüm Mülkler.xlsx` };
+    return { wb, filename: T(`${label} - ÖZET Tüm Mülkler.xlsx`) };
   }
 
   function sharedGroups(transactions, period) {
@@ -256,7 +258,7 @@
     }
     if (row === 4) ws.set('A4', 'Bu dönemde ortak kayıt yok.', S.note);
     [14, 36, 39, 15, 17, 20, 16, 12, 10].forEach((width, index) => ws.width(index + 1, width));
-    return { wb, filename: `${label} - Ortak Giderler.xlsx` };
+    return { wb, filename: T(`${label} - Ortak Giderler.xlsx`) };
   }
 
   global.KiraExport = { houseWorkbook, summaryWorkbook, sharedGroups, sharedWorkbook, periodMonths, periodLabel, inPeriod, AYLAR, PB };

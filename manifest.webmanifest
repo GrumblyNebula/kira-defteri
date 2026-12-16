@@ -1,7 +1,7 @@
 {
-  "name": "Kira Defteri",
-  "short_name": "Kira Defteri",
-  "description": "Kira gelir/gider, belge ve Excel takibi",
+  "name": "Mülk Defteri",
+  "short_name": "Mülk Defteri",
+  "description": "Mülk gelir/gider, belge, hatırlatma ve vergi takibi",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

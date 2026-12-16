@@ -1,5 +1,5 @@
 /* pCloud bağlantısı — OAuth token akışı (client secret YOK).
-   Uygulama sadece sahte hesaba paylaşılmış "Kira Defteri" klasöründe çalışır. */
+   Uygulama sadece "Mülk Defteri" (eski adıyla "Kira Defteri") klasöründe çalışır. */
 (function (global) {
   'use strict';
   const CLIENT_ID = 'IfAWCVITi0B';
@@ -71,10 +71,12 @@
       const j = await this.call('listfolder', { folderid: 0 });
       return (j.metadata.contents || []).filter((x) => x.isfolder);
     },
-    /** Paylaşılan klasörü bul: adı "Kira Defteri" olan (yoksa null) */
+    /** Uygulama klasörünü bul: "Mülk Defteri" ya da eski adı "Kira Defteri" (yoksa null) */
     async findAppFolder() {
       const fs = await this.rootFolders();
-      return fs.find((f) => f.name.toLocaleLowerCase('tr') === 'kira defteri') || null;
+      const names = ['mülk defteri', 'kira defteri'];
+      for (const n of names) { const f = fs.find((x) => x.name.toLocaleLowerCase('tr') === n); if (f) return f; }
+      return null;
     },
     setFolder(f) { const c = this.conf; c.folderId = f.folderid; c.folderName = f.name; this.conf = c; this._ids = {}; },
 

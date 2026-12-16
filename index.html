@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Kira Defteri">
-<title>Kira Defteri</title>
+<meta name="apple-mobile-web-app-title" content="Mülk Defteri">
+<title>Mülk Defteri</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -21,7 +21,7 @@
 <header class="topbar">
   <div class="brand">
     <img src="icons/icon-192.png" alt="" width="28" height="28">
-    <span>Kira Defteri</span>
+    <span>Mülk Defteri</span>
   </div>
   <div class="topctl">
     <select id="periodSel" class="periodsel" aria-label="Dönem"></select>
@@ -34,6 +34,7 @@
 <nav class="tabbar" aria-label="Ana menü">
   <button data-view="ozet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V5m5 10V8"/></svg><span>Özet</span></button>
   <button data-view="kayit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/></svg><span>Kayıtlar</span></button>
+  <button data-view="hatirlat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15ZM10 20.5a2 2 0 0 0 4 0"/></svg><span>Hatırlatma</span></button>
   <button data-view="vergi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM9 10h6m-6 4h6m-6 3h4"/></svg><span>Vergi</span></button>
   <button data-view="ayar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4"/></svg><span>Ayarlar</span></button>
 </nav>
@@ -43,6 +44,7 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
+<script src="i18n.js"></script>
 <script src="xlsx.js"></script>
 <script src="export.js"></script>
 <script src="pcloud.js"></script>
@@ -50,6 +52,8 @@
 <script src="import-xlsx.js"></script>
 <script src="countries.js"></script>
 <script src="icons.js"></script>
+<script src="categories.js"></script>
+<script src="i18n-en.js"></script>
 <script src="tax.js"></script>
 <script src="app.js"></script>
 </body>

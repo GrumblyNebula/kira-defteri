@@ -1,6 +1,6 @@
-# Kira Defteri
+# Mülk Defteri
 
-Kişisel kira gelir/gider takibi (PWA): iPhone ve Windows'ta tarayıcıdan çalışır.
+Kişisel mülk gelir/gider takibi (PWA; eski adı Kira Defteri): iPhone ve Windows'ta tarayıcıdan çalışır.
 
 - Gelir/gider kayıtları, tekrarlayan kalemler (kira, HOA, kredi), ortak gider bölüştürme
 - İşlem günü kuru ile AUD karşılığı
@@ -10,6 +10,16 @@ Kişisel kira gelir/gider takibi (PWA): iPhone ve Windows'ta tarayıcıdan çal�
 **Bu repoda kişisel veri yoktur.** Kayıtlar cihazda (IndexedDB) ve kullanıcının kendi pCloud klasöründe tutulur.
 
 Designed by Ersin PEKDOGAN
+
+## Sürüm 0.8.0
+
+- **Ad:** Mülk Defteri. GitHub adresi ve pCloud klasörü değişmedi; uygulama "Mülk Defteri" ve "Kira Defteri" klasör adlarının ikisini de tanır.
+- **Mülk türü:** Kiralık / Kendi evimiz / Arsa. Vergi raporlarına yalnızca kiralık mülkler girer.
+- **Kategoriler:** AU, US ve TR beyan satırlarıyla eşleşen kapsamlı liste. Vergi Excel'inde "Beyan satırı" sütunu ve KATEGORİLER sayfası (yol göstericidir, nihai karar muhasebecinin).
+- **Hatırlatma menüsü:** Alt çubukta ayrı sekme. Bağımsız (kişisel olabilir) hatırlatmalar, "kaç gün önce" seçeneği (ör. 30, 7, 0).
+- **Haftalık yedek:** Eşitleme sonrası haftada bir `_veri/yedekler` klasörüne uygulama verisi (JSON) ve güncel Excel'ler (ZIP). Son 8 hafta tutulur. Belgeler yedeğe girmez. Ayarlar > pCloud > Şimdi yedekle.
+- **Ülke temaları:** Seçili mülkün ülkesine göre renkler ve üst çubukta ince bayrak şeridi (TR, US, AU).
+- **İngilizce:** Ayarlar > Dil / Language. Ekranlar, Excel dosyaları, vergi raporları ve Google e-postaları İngilizce olur.
 
 ## Sürüm 0.7.0
 

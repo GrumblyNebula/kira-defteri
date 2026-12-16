@@ -20,7 +20,7 @@ const RentalTax = (() => {
         return { ...entry, property, currency, reportingRate: rate,
           reportingAmount: rate === null ? null : Math.round(entry.amount * rate * 100) / 100 };
       }).sort((a, b) => a.date.localeCompare(b.date));
-    return { config, period, rows };
+    return { config, period, rows, jurisdiction };
   }
 
   function workbook(data, taxpayer) {
@@ -47,22 +47,46 @@ const RentalTax = (() => {
       summary.set(`E${row}`, lines.filter((line) => line.reportingAmount === null).length, S.text);
       summary.set(`F${row}`, lines.filter((line) => line.monthOnly).length, S.text);
     });
-    const headers = ['Ev', 'Ülke', 'Tarih / ay', 'Tür', 'Kategori', 'Açıklama', 'Para birimi', 'Tutar', 'Kur', 'Kur tarihi', 'Kur kaynağı', data.config.currency, 'Ek', 'Belge'];
+    const headers = ['Ev', 'Ülke', 'Tarih / ay', 'Tür', 'Kategori', 'Beyan satırı (yol gösterici)', 'Açıklama', 'Para birimi', 'Tutar', 'Kur', 'Kur tarihi', 'Kur kaynağı', data.config.currency, 'Ek', 'Belge'];
     headers.forEach((name, i) => detail.set(`${col(i + 1)}1`, name, S.header));
     data.rows.forEach((line, index) => {
       const row = index + 2;
       const values = [line.property.name, line.property.country, line.monthOnly ? line.date.slice(0, 7) : line.date,
-        fields.find(([type]) => type === line.type)?.[1] || line.type, line.category, line.desc, line.currency,
+        fields.find(([type]) => type === line.type)?.[1] || line.type, line.category,
+        line.type === 'foreign-tax' ? '' : Categories.line(line.category, data.jurisdiction, line.type), line.desc, line.currency,
         line.amount, line.reportingRate, line.reportingRate === 1 && line.currency === data.config.currency ? '' : line.rateDate,
         line.reportingRate === 1 && line.currency === data.config.currency ? 'Aynı para birimi' : line.rateSource,
         line.reportingAmount, line.ek, line.documentPath];
       values.forEach((value, colIndex) => {
         if (value !== undefined && value !== null) detail.set(`${col(colIndex + 1)}${row}`, value,
-          [7, 11].includes(colIndex) ? S.moneyIn : S.text);
+          [8, 12].includes(colIndex) ? S.moneyIn : S.text);
       });
     });
     [19, 18, 20, 32, 15, 22].forEach((width, index) => summary.width(index + 1, width));
-    [16, 10, 16, 28, 20, 40, 15, 14, 15, 14, 24, 14, 13, 55].forEach((width, index) => detail.width(index + 1, width));
+    [16, 10, 16, 28, 20, 34, 40, 15, 14, 15, 14, 24, 14, 13, 55].forEach((width, index) => detail.width(index + 1, width));
+    // Kategori özeti — muhasebeciye beyan satırına göre gruplanmış toplamlar
+    const cats = wb.addSheet('KATEGORİLER');
+    cats.set('A1', `${title} · ${I18N.t('Kategori özeti')}`, S.title);
+    cats.set('A2', 'Beyan satırları yol göstericidir; nihai sınıflandırmayı muhasebeci yapar.', S.note);
+    ['Tür', 'Kategori', 'Beyan satırı (yol gösterici)', `Toplam (${data.config.currency})`, 'Kayıt sayısı', 'Kur eksik'].forEach((h, i) => cats.set(`${col(i + 1)}4`, h, S.header));
+    const groups = new Map();
+    for (const line of data.rows) {
+      const k = `${line.type}|${line.category || ''}`;
+      if (!groups.has(k)) groups.set(k, { type: line.type, category: line.category || '', total: 0, count: 0, missing: 0 });
+      const g = groups.get(k); g.count++;
+      if (line.reportingAmount === null) g.missing++; else g.total += Math.round(line.reportingAmount * 100);
+    }
+    const order = { in: 0, out: 1, 'foreign-tax': 2 };
+    [...groups.values()].sort((a, b) => order[a.type] - order[b.type] || a.category.localeCompare(b.category, 'tr')).forEach((g, i) => {
+      const r = 5 + i;
+      cats.set(`A${r}`, fields.find(([type]) => type === g.type)?.[1] || g.type, S.text);
+      cats.set(`B${r}`, g.category, S.text);
+      cats.set(`C${r}`, g.type === 'foreign-tax' ? '' : Categories.line(g.category, data.jurisdiction, g.type), S.text);
+      cats.set(`D${r}`, g.total / 100, S.moneyIn);
+      cats.set(`E${r}`, g.count, S.text);
+      cats.set(`F${r}`, g.missing, S.text);
+    });
+    [22, 32, 44, 18, 13, 11].forEach((w, i) => cats.width(i + 1, w));
     return wb;
   }
 

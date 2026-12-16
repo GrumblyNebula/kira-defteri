@@ -126,6 +126,7 @@
     }
     /** value: string | number | {f:'SUM(..)'} | {date:'YYYY-MM-DD'} | null */
     set(ref, value, style = 0) {
+      if (typeof value === 'string' && typeof I18N !== 'undefined') value = I18N.t(value);
       const { c, r } = parse(ref);
       const cell = { r, c, s: style };
       if (value && typeof value === 'object' && 'f' in value) cell.f = value.f;
@@ -181,7 +182,7 @@
 
   class Workbook {
     constructor() { this.sheets = []; }
-    addSheet(name) { const s = new Sheet(name); this.sheets.push(s); return s; }
+    addSheet(name) { if (typeof I18N !== 'undefined') name = I18N.t(name); const s = new Sheet(name); this.sheets.push(s); return s; }
     toBlob() {
       const enc = new TextEncoder(), files = [];
       const add = (n, s) => files.push({ name: n, data: enc.encode(s) });
