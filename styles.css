@@ -455,3 +455,50 @@ details.more { border: 1px solid var(--line); border-radius: 10px; padding: 8px 
 details.more summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
 details.more[open] summary { margin-bottom: 8px; }
 .ledger .pdesc.clickable, .ledger td.clickable { cursor: pointer; }
+
+/* Navigation and loan sheets */
+:root{--radius:21px}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.card{border-radius:21px;box-shadow:0 3px 15px #19376008}
+h2,h3,.stat .val{letter-spacing:-.028em}
+.btn,.chip,.inp,.sel{border-radius:14px}
+.btn{min-height:42px;font-weight:570}
+.row{flex-wrap:wrap}
+.mlbar{margin:10px 0}
+.mlcard{margin:14px 0;padding:16px}
+.mlhero{background:linear-gradient(125deg,#0b3156,#145b8f 62%,#137671);color:white;border-radius:19px;padding:19px;margin:-9px -9px 12px;overflow-wrap:anywhere}
+.mlhero h2{color:white;font-size:clamp(22px,6vw,34px);margin:6px 0 12px}
+.mlhero small{display:block;margin-top:24px;color:#d7efff}
+.mlhero progress{width:100%;height:7px;accent-color:#72e6df}
+.mlhero .spread{font-size:14px}
+.mlstat{font-size:14px;padding:11px 0;border-bottom:1px solid var(--line);gap:8px;overflow-wrap:anywhere}
+.mlstat span{color:var(--muted)}
+.mlstat strong{text-align:right}
+.mlcard .row,.mlform .row{margin-top:16px;gap:8px}
+.mlform label{display:block;margin:10px 0}
+.mlform .fld{display:flex;flex-direction:column;justify-content:flex-end}
+.mlpreview{padding:5px 13px 10px;background:color-mix(in srgb,var(--brand) 7%,var(--card));border-radius:16px;margin-block:12px}
+.mlscroll{overflow:auto;max-height:56dvh;overscroll-behavior:contain}
+.mlscroll td,.mlscroll th{white-space:nowrap;text-align:right;padding:7px}
+.mlscroll th{position:sticky;top:0;background:var(--card);z-index:1}
+.mlscroll td:first-child{position:sticky;left:0;background:var(--card)}
+.modal .sheet{overscroll-behavior:contain}
+@media(max-width:759px){
+.tabbar{margin:0 8px calc(6px + var(--safe-b));border:1px solid var(--line);border-radius:27px;padding:5px;box-shadow:0 6px 26px #091e421a}
+.tabbar button.active{background:color-mix(in srgb,var(--brand) 10%,transparent);border-radius:22px}
+#view{padding-bottom:calc(112px + var(--safe-b))}
+.inp,.sel{font-size:16px}
+.modal .sheet{border-radius:28px 28px 0 0}
+}
+@media(prefers-reduced-transparency:reduce){[data-surface] :is(.card,.topbar,.tabbar,.sheet){background:var(--card)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}}
+
+
+.mlanalytics{margin-top:15px;padding:12px;background:color-mix(in srgb,var(--brand) 5%,var(--card));border-radius:14px}
+.mlanalytics summary{cursor:pointer;font-size:14px;font-weight:600}
+.mlratio{height:9px;background:var(--brand);border-radius:6px;overflow:hidden;margin:10px 0}
+.mlratio div{height:100%;background:var(--in)}
+.mlcard progress{appearance:none;border:none;border-radius:8px;overflow:hidden;background:#ffffff40}
+.mlcard progress::-webkit-progress-bar{background:#ffffff40}
+.mlcard progress::-webkit-progress-value{background:#79e5d5}
+.mlcard .row .btn{flex:1 0 40%}
+

@@ -7,11 +7,20 @@ const RentalTax = (() => {
     TR: { label: 'Türkiye', currency: 'TRY', kind: 'cal', countries: ['TR'] },
   };
 
-  function report(properties, entries, jurisdiction, year) {
+  function report(properties, entries, jurisdiction, year,mode='interest') {
+    entries=entries.flatMap(t=>{
+      if(t.type!=='out'||t.pending||mode==='all')return [t];
+      if(t.loanId){
+       const parts=[{...t,amount:t.interest,category:'Kredi Faizi'},{...t,amount:t.principal,category:'Kredi Anapara'}];
+       return mode==='split'?parts:[parts[mode==='interest'?0:1]];
+      }
+      if(mode!=='split'&&['Kredi',mode==='interest'?'Kredi Anapara':'Kredi Faizi'].includes(t.category))return [];
+      return [t];
+    });
     const config = profiles[jurisdiction];
     const period = { kind: config.kind, year };
     const propertyIndex = new Map(properties.filter((p) => config.countries.includes(Countries.normalize(p.country))).map((p) => [p.id, p]));
-    const rows = entries.filter((entry) => !entry.pending && propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
+    const rows = entries.filter((entry) => !entry.pending && Mortgage.valid(entry.date) && propertyIndex.has(entry.propertyId) && KiraExport.inPeriod(entry, period))
       .map((entry) => {
         const property = propertyIndex.get(entry.propertyId);
         const currency = entry.currency || property.currency;

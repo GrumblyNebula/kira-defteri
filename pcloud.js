@@ -17,8 +17,24 @@
 
   const PC = {
     CLIENT_ID, DATA_DIR, DATA_FILE,
-    get conf() { return ls.get('pcloud') || {}; },
-    set conf(v) { ls.set('pcloud', v); },
+    async restore(){
+      const c=ls.get('pcloud')||{};
+      if(c.token){this.conf=c;await this.persist();return}
+      const box=await DB.get('meta','pcVault');
+      if(box&&box.uid===c.uid&&box.at===c.connectedAt&&box.host===c.host){
+        try{this.secret=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:box.iv},box.key,box.data))}catch{this.secret=''}
+      }
+    },
+    async persist(){
+      const c=this.conf;
+      if(!c.token)return DB.put('meta',{id:'pcVault'});
+      const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(c.token));
+      return DB.put('meta',{id:'pcVault',at:c.connectedAt,host:c.host,uid:c.uid,key,iv,data});
+    },
+    get conf(){return {...ls.get('pcloud'),token:this.secret||''}},
+    set conf(v){const {token,...rest}=v;this.secret=token||'';ls.set('pcloud',rest)},
     connected() { return !!this.conf.token; },
     redirectUri() { return new URL('./', location.href).href.split('#')[0].split('?')[0]; },
 
@@ -47,16 +63,16 @@
       this.conf = { token, host, uid: h.get('uid'), connectedAt: Date.now() };
       return true;
     },
-    disconnect() { this.conf = {}; this._ids = {}; },
+    disconnect(){this.conf={};this._ids={};return this.persist()},
 
     async call(method, params = {}, body) {
       const c = this.conf; if (!c.token) throw new Error('pCloud bağlı değil');
       if (!API_HOSTS.includes(c.host)) throw new Error('pCloud sunucusu geçersiz; bağlantıyı kesip yeniden bağlan.');
       const u = new URL(`https://${c.host}/${method}`);
       for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) u.searchParams.set(k, v);
-      u.searchParams.set('access_token', c.token);
+
       let r;
-      try { r = await fetch(u.href, body ? { method: 'POST', body, referrerPolicy: 'no-referrer', cache: 'no-store' } : { referrerPolicy: 'no-referrer', cache: 'no-store' }); }
+      try{r=await fetch(u.href,{method:body?'POST':'GET',body:body||undefined,headers:{Authorization:'Bearer '+c.token},redirect:'error',referrerPolicy:'no-referrer',cache:'no-store'})}
       catch (e) { throw new Error(`pCloud'a ulaşılamadı (${method}): ${e.message}`); }
       let j; try { j = await r.json(); } catch { throw new Error(`pCloud beklenmeyen yanıt verdi (${method}, HTTP ${r.status})`); }
       if (j.result !== 0) {
@@ -104,7 +120,7 @@
     },
     /** Okuma yöntemleri — sırayla denenir; çalışan hatırlanır */
     bridge() {
-      const b = ls.get('workerUrl'); if (!b) return '';
+      const b=ls.get('workerUrl');if(!b||b!==ls.get('approvedBridge'))return '';
       try { const u = new URL(String(b)); return u.protocol === 'https:' ? (u.origin + u.pathname).replace(/\/+$/, '') : ''; } catch { return ''; }
     },
     /** Dosyayı bayt olarak oku (köprü üzerinden; tarayıcıdan doğrudan okuma pCloud'da engelli) */
@@ -112,7 +128,7 @@
       const b = PC.bridge(); if (!b) throw new Error('Köprü adresi girilmedi (Ayarlar > Köprü ve kurlar)');
       if (!Number.isSafeInteger(Number(fileid))) throw new Error('Geçersiz dosya numarası');
       const c = PC.conf;
-      const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${Number(fileid)}`, { headers: { Authorization: 'Bearer ' + c.token }, referrerPolicy: 'no-referrer', cache: 'no-store' });
+      const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${Number(fileid)}`, { redirect:'error', headers: { Authorization: 'Bearer ' + c.token }, referrerPolicy: 'no-referrer', cache: 'no-store' });
       if (!r.ok || !r.body) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
       const reader = r.body.getReader(); const chunks = []; let n = 0;
       for (;;) {
@@ -126,7 +142,7 @@
       async kopru(fileid) {
         const b = PC.bridge(); if (!b) throw new Error('köprü adresi girilmedi');
         const c = PC.conf;
-        const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${fileid}`, { headers: { Authorization: 'Bearer ' + c.token }, referrerPolicy: 'no-referrer' });
+        const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${fileid}`, { redirect:'error', headers: { Authorization: 'Bearer ' + c.token }, referrerPolicy: 'no-referrer' });
         if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
         return r.text();
       },
@@ -136,21 +152,22 @@
         if (!r.ok) throw new Error('indirme ' + r.status);
         return r.text();
       },
-      async gettextfile_param(fileid) {
-        const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
-        u.searchParams.set('fileid', fileid); u.searchParams.set('access_token', c.token);
-        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer' }));
-      },
+
+
+
+
+
       async gettextfile_header(fileid) {
+        if(!API_HOSTS.includes(PC.conf.host))throw Error('Invalid host');
         const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
         u.searchParams.set('fileid', fileid);
-        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer', headers: { Authorization: 'Bearer ' + c.token } }));
+        return PC._textOrErr(await fetch(u.href, { redirect:'error',referrerPolicy: 'no-referrer', headers: { Authorization: 'Bearer ' + c.token } }));
       },
-      async gettextfile_auth(fileid) {
-        const c = PC.conf; const u = new URL(`https://${c.host}/gettextfile`);
-        u.searchParams.set('fileid', fileid); u.searchParams.set('auth', c.token);
-        return PC._textOrErr(await fetch(u.href, { referrerPolicy: 'no-referrer' }));
-      },
+
+
+
+
+
     },
     async _textOrErr(r) {
       const t = await r.text();

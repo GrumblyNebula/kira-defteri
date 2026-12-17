@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.10.0';
+const APP_VERSION = '0.11.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = (p) => (p && USES[p.use] ? p.use : 'rental');
@@ -54,10 +54,10 @@ function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage
 // ---------------- IndexedDB ----------------
 const DB = {
   db: null,
-  stores: ['props', 'recurring', 'tx', 'docs', 'rates', 'meta', 'reminders'],
+  stores: ['props', 'recurring', 'tx', 'docs', 'rates', 'meta', 'reminders', 'loans'],
   open() {
     return new Promise((res, rej) => {
-      const rq = indexedDB.open('kiraDefteri', 2);
+      const rq = indexedDB.open('kiraDefteri', 3);
       rq.onupgradeneeded = () => { for (const s of this.stores) if (!rq.result.objectStoreNames.contains(s)) rq.result.createObjectStore(s, { keyPath: 'id' }); };
       rq.onsuccess = () => { this.db = rq.result; res(); };
       rq.onerror = () => rej(rq.error);
@@ -89,8 +89,8 @@ async function softDelete(storeName, obj) { obj.deleted = true; return save(stor
 // Bellekteki kopya
 const D = { props: [], recurring: [], tx: [], taxes: [], docs: [], reminders: [] };
 async function loadAll() {
-  for (const s of ['props', 'recurring', 'tx', 'reminders']) D[s] = (await DB.all(s)).filter((x) => !x.deleted);
-  const validDate = (x) => typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
+  for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) D[s] = (await DB.all(s)).filter((x) => !x.deleted);
+  const validDate = x => Mortgage.valid(x.date);
   D.invalid = D.tx.filter((x) => !validDate(x));
   D.tx = D.tx.filter(validDate);
   D.taxes = D.tx.filter((x) => x.type === 'foreign-tax');
@@ -98,6 +98,7 @@ async function loadAll() {
   // belgelerin blob'larını belleğe almıyoruz
   D.docs = (await DB.all('docs')).filter((x) => !x.deleted).map(({ blob, ...m }) => ({ ...m, hasBlob: !!blob }));
   D.props.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, 'tr'));
+  Loans.refresh();
 }
 const propById = (id) => D.props.find((p) => p.id === id);
 
@@ -111,7 +112,7 @@ const Rates = {
     const cacheId = 'd:' + q;
     const cached = await DB.get('rates', cacheId);
     if (cached) return cached;
-    const endpoint = store('workerUrl');
+    const endpoint = PCloud.bridge();
     let rec;
     if (endpoint) {
       try {
@@ -321,7 +322,7 @@ function sums(list) {
 // ---------------- Arayüz altyapısı ----------------
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms); }
 function openModal(html, onMount) {
-  const m = $('#modal'); $('#modalBody').innerHTML = html; m.classList.remove('hidden');
+  const m = $('#modal'); $('#modalBody').innerHTML = html; m.classList.remove('hidden'); $('#modalBody').scrollTop=0;
   m.onclick = (e) => { if (e.target === m) closeModal(); };
   onMount && onMount($('#modalBody'));
 }
@@ -346,7 +347,7 @@ async function deliver(blob, filename) {
 }
 
 function render() {
-  const records = ['kayit', 'tekrar', 'ortak'].includes(S.view);
+  const records = ['kayit', 'tekrar', 'ortak','mortgage'].includes(S.view);
   const inside = (S.view === 'kayit' && S.propOpen) || S.view === 'tekrar';
   document.documentElement.dataset.country = inside ? Countries.normalize(propById(S.propOpen || S.propId)?.country) || '' :
     S.view === 'vergi' ? (S.taxCountry || 'AU') : '';
@@ -359,7 +360,8 @@ function render() {
   });
   const v = $('#view');
   if (!D.props.length && S.view !== 'ayar') { v.innerHTML = viewWelcome(); bindWelcome(); return; }
-  ({ ozet: viewOzet, kayit: viewKayit, tekrar: viewTekrar, ayar: viewAyar, ortak: viewOrtak, vergi: viewVergi, hatirlat: viewHatirlat })[S.view]();
+  ({ mortgage: Loans.view, ozet: viewOzet, kayit: viewKayit, tekrar: viewTekrar, ayar: viewAyar, ortak: viewOrtak, vergi: viewVergi, hatirlat: viewHatirlat })[S.view]();
+  if(S.view==="ozet") financeSummary(v);
   v.focus({ preventScroll: true });
 }
 
@@ -389,7 +391,7 @@ function ozScope() {
   const f = S.ozFilter || 'all';
   if (f.startsWith('p:')) { const p = propById(f.slice(2)); if (p) return [p]; }
   if (f.startsWith('c:')) return D.props.filter((p) => isRental(p) && Countries.normalize(p.country) === f.slice(2));
-  return D.props.filter(isRental);
+  return f==='portfolio'?D.props:D.props.filter(isRental);
 }
 /** Seçili mod için kalemler. real: onaylı kayıtlar. proj: + onay bekleyenler + tüm tekrarlayan aylar yatmış kabul (≈ kur) */
 function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
@@ -443,7 +445,7 @@ function viewOzet() {
   const f = S.ozFilter || 'all';
   const countries = [...new Set(D.props.filter(isRental).map((p) => Countries.normalize(p.country)).filter(Boolean))];
   const chip = (val, label) => `<button class="chip ${f === val ? 'active' : ''}" data-oz="${esc(val)}">${label}</button>`;
-  const scopeName = f.startsWith('p:') ? esc(propById(f.slice(2))?.name || '') : f.startsWith('c:') ? `${L('Kiralık', 'Rental')} · ${f.slice(2)}` : L('Kiralık mülkler', 'Rental properties');
+  const scopeName = f==='portfolio'?L('Tüm mülkler','All properties'):f.startsWith('p:') ? esc(propById(f.slice(2))?.name || '') : f.startsWith('c:') ? `${L('Kiralık', 'Rental')} · ${f.slice(2)}` : L('Kiralık mülkler', 'Rental properties');
   $('#view').innerHTML = `
     <div class="rent-strip">
       <div class="card"><div class="lbl">Yaklaşan kiralar</div>${upcoming.slice(0, 4).map((u) => rentRow(u.date, u.p, u.amount, u.desc, false)).join('') || '<div class="muted small">Yakında beklenen kira yok</div>'}</div>
@@ -451,7 +453,7 @@ function viewOzet() {
     </div>
     <div class="ozet-head"><h2>${esc(periodLabel(S.period))} ${S.period.kind === 'fy' ? '<span class="tag">AU mali yılı</span>' : ''}</h2>
       <div class="seg small-seg" id="ozMode"><button data-mode="real" class="${proj ? '' : 'on'}">Gerçek</button><button data-mode="proj" class="${proj ? 'on' : ''}">Projeksiyon</button></div></div>
-    <div class="chips" id="ozFilter">${chip('all', L('Tümü', 'All'))}${countries.map((c) => chip('c:' + c, c)).join('')}${byUse(D.props).map((p) => chip('p:' + p.id, esc(p.name))).join('')}</div>
+    <div class="chips" id="ozFilter">${chip('all', L('Kiralıklar', 'Rentals'))}${chip('portfolio', L('Tüm mülkler','All homes'))}${countries.map((c) => chip('c:' + c, c)).join('')}${byUse(D.props).map((p) => chip('p:' + p.id, esc(p.name))).join('')}</div>
     <div class="stats">
       <button class="card stat" data-drill="in"><div class="lbl">Gelir (AUD)</div><div class="val pos">${pre}${fmtNum(all.inA)}</div></button>
       <button class="card stat" data-drill="out"><div class="lbl">Gider (AUD)</div><div class="val neg">${pre}${fmtNum(all.outA)}</div></button>
@@ -488,6 +490,7 @@ function viewOzet() {
   $$('[data-pay]').forEach((b) => (b.onclick = () => payDue(due[+b.dataset.pay])));
   $$('[data-payall]').forEach((b) => (b.onclick = async () => {
     const k = b.dataset.payall; const items = due.filter((d) => d.key === k);
+    if(items.some(d=>d.t?.loanId))return toast(L('Mortgage taksitlerini tek tek onaylayın.','Confirm mortgage payments individually.'));
     if (!(await confirmBox(`${AYLAR[+k.slice(5) - 1]} ${k.slice(0, 4)}: ${items.length} kayıt tanımlı tutarlarla, vade tarihleriyle onaylansın mı?`))) return;
     b.disabled = true; b.textContent = 'Kaydediliyor…';
     let noRate = 0;
@@ -543,6 +546,7 @@ function drillDown(kind, entries, scopeName, proj) {
 
 /** Onay bekleyen kaydı onayla: tarih = işaretlendiği gün, kur = o günün gerçek kuru */
 async function confirmTx(t, { silent = false } = {}) {
+  if(t?.loanId)return Loans.pay(t);
   const date = todayISO(); const cur = await DB.get('tx', t.id); if (!cur) return;
   const r = isManualRate(cur) ? null : await Rates.get(cur.currency, date);
   await save('tx', { ...cur, pending: false, date, confirmedBy: who(),
@@ -582,6 +586,7 @@ function openProperty(id) {
   render(); window.scrollTo(0, 0);
 }
 function closeProperty() {
+  if(S.view==='mortgage'){S.view='kayit';render();return}
   if (history.state && history.state.prop) { history.back(); return; }
   S.propOpen = null; render(); window.scrollTo(0, 0);
 }
@@ -597,7 +602,7 @@ function viewRecordsRoot() {
     <p class="muted small" style="margin-top:-6px">${S.sorting ? 'Kartları sürükleyip bırak, sonra "Bitti"ye bas.' : L(`${periodLabel(S.period)} · bir mülke dokun`, `${periodLabel(S.period)} · tap a property`)}</p>
     <div class="home-cards${S.sorting ? ' sorting' : ''}" id="homeCards">
       ${D.props.map((home) => {
-        const totals = sums(D.tx.filter((row) => !row.pending && row.propertyId === home.id && keys.has(row.date.slice(0, 7))));
+        const totals = sums(D.tx.filter((row) => !row.pending && (!row.loanId||row.date<=todayISO()) && row.propertyId === home.id && keys.has(row.date.slice(0, 7))));
         const waiting = D.tx.filter((row) => row.pending && row.propertyId === home.id).length;
         return `<button class="home-card" data-p="${esc(home.id)}" data-c="${esc(Countries.normalize(home.country) || '')}">
           <span class="home-symbol" aria-hidden="true">${HomeIcons.svg(home.icon)}</span>
@@ -663,6 +668,7 @@ function viewProperty() {
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
       <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div></div>
+    <div class="row mlbar"><button id="mortgage" class="btn primary">Mortgage</button><button id="finance" class="btn">${L('Değer ve sözleşme','Value & lease')}</button></div>
     <div class="chips" id="monthChips">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${esc(mo.name)} ${mo.y}</h3>
       <div class="row"><button class="btn" id="recordDocument">Belge ekle</button><button class="btn" id="openRecurring">Tekrarlayan${D.recurring.some((r) => r.propertyId === p.id) ? ' kayıtlar' : ' ekle'}</button></div></div>
@@ -678,6 +684,8 @@ function viewProperty() {
     <button class="fab" id="fab" aria-label="Kayıt ekle">+</button>`;
   const documentDate = todayISO().startsWith(k) ? todayISO() : `${k}-01`;
   $('#backRoot').onclick = closeProperty;
+  $('#mortgage').onclick=()=>{try{history.pushState({prop:p.id},'')}catch{}S.view='mortgage';render();window.scrollTo(0,0)};
+  $('#finance').onclick=()=>financeForm(p);
   $('#openRecurring').onclick = () => {
     if (D.recurring.some((r) => r.propertyId === p.id)) { S.view = 'tekrar'; render(); }
     else recForm({ propertyId: p.id });
@@ -750,6 +758,7 @@ function docPath(p, date, kind = 'expense') {
 }
 
 function txForm(init, opts = {}) {
+  if(init?.loanId)return Loans.pay(init);
   const isEdit = !!init.id;
   const t = { type: 'out', category: '', desc: '', amount: null, ...init };
   const group = t.sharedId ? D.tx.filter((row) => row.sharedId === t.sharedId) : [];
@@ -1137,6 +1146,7 @@ function recForm(init) {
       if (!amount) return toast('Tutar gerekli');
       const day = Math.max(1, Math.min(31, parseInt($('#rDay', el).value, 10) || 1));
       const rec = { ...r, id: r.id || uid(), type, propertyId: $('#rProp', el).value, category: $('#rCat', el).value, desc: $('#rDesc', el).value.trim() || 'Kira', amount, day, start: $('#rStart', el).value, end: $('#rEnd', el).value, active: $('#rActive', el).checked };
+      if(rec.start&&rec.end&&rec.start>rec.end)return toast(L('Başlangıç bitişten sonra olamaz','Invalid date range'));
       const changed = isEdit && (rec.amount !== r.amount || rec.day !== r.day || rec.desc !== r.desc || rec.category !== r.category || rec.type !== r.type || rec.propertyId !== r.propertyId);
       const linked = isEdit ? D.tx.filter((t) => t.recurringId === rec.id && t.recurPeriod) : [];
       await save('recurring', rec);
@@ -1162,7 +1172,7 @@ function recApplyForm(rec, linked) {
     $('#raApply', el).onclick = async () => {
       const from = $('#raFrom', el).value; const p = propById(rec.propertyId);
       const today = todayISO(); const now = Date.now(); const out = [];
-      if (from !== 'none') for (const t of linked.filter((x) => x.recurPeriod >= from && !x.sharedId)) {
+      for (const t of linked.filter((x) => (from==='none'?x.pending&&x.date>=today:x.recurPeriod>=from) && !x.sharedId)) {
         const [y, m] = t.recurPeriod.split('-').map(Number);
         const date = `${t.recurPeriod}-${pad(Math.min(rec.day || 1, lastDay(y, m)))}`;
         const dateChanged = date !== t.date || (p && p.currency !== t.currency);
@@ -1225,7 +1235,7 @@ function viewVergi() {
     const document = docsByTx.get(entry.id) || docsByGroup.get(entry.sharedId);
     return document ? { ...entry, documentPath: `${document.path}/${document.filename}`, documentId: document.id } : entry;
   });
-  const data = RentalTax.report(properties, entries, jurisdiction, year);
+  const data = RentalTax.report(properties, entries, jurisdiction, year,S.loanMode||undefined);
   const total = (type) => data.rows.filter((row) => row.type === type && row.reportingAmount !== null)
     .reduce((sum, row) => sum + Math.round(row.reportingAmount * 100), 0) / 100;
   const missing = data.rows.filter((row) => row.reportingAmount === null || row.monthOnly);
@@ -1244,6 +1254,8 @@ function viewVergi() {
       <fieldset class="tax-homes"><legend>Rapora dahil evler</legend>
         ${eligible.map((p) => `<label><input type="checkbox" data-tax-home value="${esc(p.id)}" ${selected.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<span class="muted">Bu ülke için ev bulunamadı.</span>'}
       </fieldset>
+      ${field('taxmode','Kredi görünümü|Loan reporting',{...S}.loanMode||'interest',{interest:'Yalnız faiz|Interest only',principal:'Yalnız anapara|Principal only',all:'Toplam nakit çıkışı|Cash outflow',split:'Ayrıntılı|Split'})}
+      <small>${L('Nakit dökümü vergi indirimi değildir. Ayrıştırılmamış eski krediler yalnız toplam ve ayrıntıda görünür.','Cash totals do not establish deductibility. Unsplit legacy loans appear only in total and split views.')}</small>
       <div class="row"><button class="btn primary" id="taxExport" ${data.rows.length ? '' : 'disabled'}>Excel indir</button>
         <button class="btn" id="taxBundle" ${data.rows.length ? '' : 'disabled'}>Excel ve belgeleri indir</button>
         <button class="btn" id="taxAdd" ${eligible.length ? '' : 'disabled'}>Ödenen vergi ekle</button></div>
@@ -1256,6 +1268,7 @@ function viewVergi() {
       <div class="list">${missing.slice(0, 60).map((row) => `<div class="spread"><span>${esc(row.property.name)} · ${esc(row.desc)} · ${esc(row.monthOnly ? row.date.slice(0, 7) : row.date)}</span><button class="btn" data-tax-edit="${esc(row.id)}">Düzenle</button></div>`).join('')}</div></div>` : ''}
     ${data.rows.some((row) => row.type === 'foreign-tax') ? `<div class="card tax-review"><h3>Vergi ödemeleri</h3>
       <div class="list">${data.rows.filter((row) => row.type === 'foreign-tax').map((row) => `<div class="spread"><span>${esc(row.property.name)} · ${esc(row.date)} · ${fmtMoney(row.amount, row.currency)}</span><button class="btn" data-tax-edit="${esc(row.id)}">Düzenle</button></div>`).join('')}</div></div>` : ''}`;
+  ml('taxmode').onchange=()=>{S.loanMode=mv('taxmode');render()};
   $$('[data-jurisdiction]').forEach((button) => {
     button.onclick = () => {
       if (button.dataset.jurisdiction === jurisdiction) return;
@@ -1477,6 +1490,7 @@ async function syncWorkbooks(selectedPeriod) {
   const y0 = new Date().getFullYear();
   for (const year of [y0, y0 + 1]) if (D.props.some((p) => planRows(p, { kind: 'cal', year }).length)) periods.set(String(year), { kind: 'cal', year });
   for (const entry of D.tx) {
+    if(entry.loanId&&entry.pending)continue;
     const year = Number(entry.date.slice(0, 4));
     if (year >= 1900 && year <= 2200) periods.set(String(year), { kind: 'cal', year });
   }
@@ -1533,7 +1547,7 @@ function viewAyar() {
     <div class="section-title">Yedek</div>
     <div class="card"><div class="grid">
       <button class="btn block" id="aLegacy" ${D.props.length ? '' : 'disabled'}>Eski Excel defterini içe aktar</button>
-      <button class="btn block" id="aExp">Yedeği indir (JSON, belgeler hariç)</button>
+      <button class="btn block" id="aPrev">${L('Güncelleme öncesi yedek','Pre-upgrade backup')}</button><button class="btn block" id="aDiff">${L('Son eşitleme çakışmaları','Latest sync conflicts')}</button><button class="btn block" id="aExp">Yedeği indir (JSON, belgeler hariç)</button>
       <label class="btn block" style="text-align:center">Yedek / kurulum dosyası içe aktar<input type="file" id="aImp" accept="application/json,.json" hidden></label>
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
     <div class="section-title">pCloud</div>
@@ -1550,9 +1564,12 @@ function viewAyar() {
   $('#aRateSave').onclick = async () => {
     const v = $('#aRateEp').value.trim().replace(/\/+$/, '');
     const o = $('#aRateOut');
-    if (!v) { store('workerUrl', null); o.textContent = 'Köprü adresi silindi.'; return; }
+    if (!v) { store('approvedBridge',null);store('workerUrl', null); o.textContent = 'Köprü adresi silindi.'; return; }
     let u; try { u = new URL(v); } catch { o.textContent = '✗ Geçerli bir adres değil.'; return; }
     if (u.protocol !== 'https:' || u.search || u.hash) { o.textContent = '✗ Adres https:// ile başlamalı ve ? veya # içermemeli.'; return; }
+    if(u.username||u.password||u.port||!/^kira-defteri-kopru[\w-]*\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname)||u.pathname!=='/')return o.textContent=L('Yalnız kira-defteri-kopru…workers.dev kök adresi kabul edilir.','Only kira-defteri-kopru…workers.dev root is allowed.');
+    if(!confirm(L('Bu sunucu pCloud erişim anahtarınızı alacak. Yalnız kendi Worker adresinizi onaylayın.','This server receives your pCloud token. Approve only your own Worker.')+'\n'+u.origin))return;
+    store('approvedBridge',u.origin);
     store('workerUrl', u.origin + u.pathname.replace(/\/+$/, ''));
     o.textContent = 'Köprü deneniyor…';
     try { const j = await (await fetch(PCloud.bridge() + '/ping', { referrerPolicy: 'no-referrer', cache: 'no-store' })).json(); o.textContent = j.ok ? '✓ Köprü çalışıyor. Şimdi pCloud > Bağlantı testini çalıştır.' : '✗ Beklenmeyen yanıt'; }
@@ -1564,6 +1581,8 @@ function viewAyar() {
     o.textContent = u && t ? `1 USD = ${u.rate} AUD · 1 TL = ${t.rate} AUD · ${u.source}` : 'Kur alınamadı (internet bağlantısını kontrol et).';
   };
   $('#aExp').onclick = exportJSON;
+  $('#aPrev').onclick=()=>exportLocalCopy('before011');
+  $('#aDiff').onclick=()=>exportLocalCopy('conflictsLast');
   $('#aImp').onchange = (e) => importJSON(e.target.files[0]);
   $('#aLegacy').onclick = legacyImportForm;
 }
@@ -1604,7 +1623,7 @@ function bindPcloudCard() {
   $('#pcSync', el).onclick = () => Sync.run(true);
   $('#pcTest', el).onclick = runPcloudTest;
   $('#pcBackup', el).onclick = async (e) => { e.currentTarget.disabled = true; await weeklyBackup(true); const c = $('#pcCard'); if (c) { c.innerHTML = pcloudCardHTML(); bindPcloudCard(); } };
-  $('#pcOut', el).onclick = async () => { if (await confirmBox('pCloud bağlantısı kesilsin mi? (Cihazdaki veriler kalır)')) { PCloud.disconnect(); render(); } };
+  $('#pcOut', el).onclick = async () => { if (await confirmBox('pCloud bağlantısı kesilsin mi? (Cihazdaki veriler kalır)')) { await PCloud.disconnect(); render(); } };
   const sel = $('#pcFolderSel', el);
   if (sel) {
     PCloud.rootFolders().then((fs) => {
@@ -1652,7 +1671,7 @@ function propForm(init = {}) {
   const p = { name: '', country: 'TR', currency: 'TRY', folder: '', ...init };
   const code0 = Countries.normalize(p.country) || 'TR';
   const icon0 = HomeIcons.legacy(p.icon);
-  const used = isEdit && (D.tx.some((t) => t.propertyId === p.id) || D.taxes.some((t) => t.propertyId === p.id));
+  const used = isEdit && (D.loans.some(l=>l.propertyId===p.id)||D.tx.some((t) => t.propertyId === p.id) || D.taxes.some((t) => t.propertyId === p.id));
   openModal(`<div class="spread"><h3>${isEdit ? 'Mülkü düzenle' : 'Yeni mülk'}</h3><button class="link" id="pClose">Kapat</button></div>
     <label class="fld"><span>Ad (Excel dosya adında kullanılır)</span><input class="inp" id="pName" value="${esc(p.name)}" placeholder="Örn. Buca" maxlength="40"></label>
     <fieldset class="icon-pick"><legend>Kart simgesi</legend>${HomeIcons.choices.map(({ id, label }) =>
@@ -1719,7 +1738,7 @@ async function migrateData() {
 // ---------------- Yedek / içe aktarma (senkronizasyonun da temeli) ----------------
 async function exportJSON() {
   const data = { app: 'kira-defteri', version: 1, exportedAt: new Date().toISOString() };
-  for (const s of ['props', 'recurring', 'tx', 'reminders']) data[s] = await DB.all(s);
+  for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) data[s] = await DB.all(s);
   data.docs = (await DB.all('docs')).map(({ blob, ...m }) => m);
   await deliver(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `Mülk Defteri Yedek ${todayISO()}.json`);
 }
@@ -1742,8 +1761,9 @@ async function importJSON(file) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'kira-defteri') throw new Error('Bu dosya Mülk Defteri yedeği değil');
+    validateBackup(data);
     let n = 0;
-    for (const s of ['props', 'recurring', 'tx', 'reminders']) n += await mergeRecords(s, data[s]);
+    for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) n += await mergeRecords(s, data[s]);
     n += await mergeRecords('docs', (data.docs || []).filter((d) => d && ['cloud', 'done'].includes(d.status)));
     await loadAll(); await migrateData(); toast(`${n} kayıt içe aktarıldı${D.invalid?.length ? ` · ${D.invalid.length} kaydın tarihi geçersiz, gösterilmiyor` : ''}`, D.invalid?.length ? 6000 : 2600); S.view = 'ozet'; render(); Sync.schedule(); fillMissingRates().catch(console.warn);
   } catch (e) { toast('İçe aktarılamadı: ' + e.message, 4000); }
@@ -1769,6 +1789,7 @@ const offsetsOf = (c) => { const o = Array.isArray(c.offsets) ? c.offsets.filter
 /** Önümüzdeki günlerin hatırlatmaları: [{id, tarih, metin, custom?}] — tutar içermez */
 function computeReminders(today = todayISO(), days = 60) {
   const end = addDays(today, days); const out = [];
+  out.push(...Loans.reminders(today,end));
   const months = [];
   let [y, m] = addDays(today, -40).split('-').map(Number);
   while (ymKey(y, m) <= end.slice(0, 7)) { months.push([y, m]); m++; if (m > 12) { m = 1; y++; } }
@@ -1796,6 +1817,7 @@ function computeReminders(today = todayISO(), days = 60) {
   }
   // tekrarlayana bağlı olmayan, onay bekleyen kayıtlar
   for (const t of D.tx) {
+    if(t.loanId)continue;
     if (!t.pending || (t.recurringId && D.recurring.some((r) => r.id === t.recurringId && r.active !== false))) continue;
     const p = propById(t.propertyId); if (!p) continue;
     const income = t.type === 'in';
@@ -1914,7 +1936,7 @@ const GoogleRem = {
     }
   },
   async push(force) {
-    if (!this.configured() || this.busy) return;
+    if(!this.configured())return; if(this.busy){this.again=true;return}
     const list = computeReminders().map(({ id, tarih, metin }) => ({ id, tarih, metin }));
     const hash = strHash(I18N.lang + JSON.stringify(list));
     const c = this.conf;
@@ -1929,6 +1951,7 @@ const GoogleRem = {
       if (force) toast('Google: ' + e.message, 6000);
     } finally {
       this.busy = false;
+      if(this.again){this.again=false;setTimeout(()=>this.push(false).catch(console.warn),500)}
       const card = $('#grCard'); if (card && !card.contains(document.activeElement)) { card.innerHTML = googleCardHTML(); bindGoogleCard(); }
     }
   },
@@ -2024,7 +2047,7 @@ const Sync = {
   },
   async snapshot() {
     const data = { app: 'kira-defteri', version: 1 };
-    for (const s of ['props', 'recurring', 'tx', 'reminders']) data[s] = (await DB.all(s)).sort((a, b) => a.id.localeCompare(b.id));
+    for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) data[s] = (await DB.all(s)).sort((a, b) => a.id.localeCompare(b.id));
     data.docs = (await DB.all('docs')).map(({ blob, ...m }) => m).sort((a, b) => a.id.localeCompare(b.id));
     return data;
   },
@@ -2092,8 +2115,9 @@ const Sync = {
           step = 'Veri dosyasını okuma (köprü)';
           let remote;
           try { remote = JSON.parse(await PCloud.readText(before.fileid)); } catch (e) { if (e instanceof SyntaxError) throw new Error('Uzak veri dosyası bozuk (JSON okunamadı)'); throw e; }
-          if (!remote || remote.app !== 'kira-defteri' || !['props', 'recurring', 'tx', 'docs', 'reminders'].every((k) => remote[k] === undefined || Array.isArray(remote[k]))) throw new Error('Uzak veri dosyası tanınmadı');
-          for (const s of ['props', 'recurring', 'tx', 'docs', 'reminders']) merged += await mergeRecords(s, remote[s]);
+          if (!remote || remote.app !== 'kira-defteri' || !['props', 'recurring', 'tx', 'docs', 'reminders', 'loans'].every((k) => remote[k] === undefined || Array.isArray(remote[k]))) throw new Error('Uzak veri dosyası tanınmadı');
+          validateBackup(remote); await syncBaseline(remote,true);
+          for (const s of ['props', 'recurring', 'tx', 'docs', 'reminders', 'loans']) merged += await mergeRecords(s, remote[s]);
           if (merged) { await loadAll(); await migrateData(); changed = true; }
         }
         step = 'Birleştirme';
@@ -2108,7 +2132,7 @@ const Sync = {
         }
         step = 'Veri dosyasını yükleme';
         const meta = await PCloud.upload(vid, PCloud.DATA_FILE, new Blob([local], { type: 'application/json' }));
-        const c = PCloud.conf; c.lastHash = meta.hash; c.lastLocal = strHash(local); PCloud.conf = c;
+        await syncBaseline(JSON.parse(local));const c = PCloud.conf; c.lastHash = meta.hash; c.lastLocal = strHash(local); PCloud.conf = c;
         committed = true;
         break;
       }
@@ -2129,7 +2153,7 @@ const Sync = {
       this.busy = false;
       refreshStatus(changed || manual);
       if (this.pending) this.schedule();
-      if (!this.error) GoogleRem.push(false).catch(console.warn);
+      if (!this.error&&!this.pending) GoogleRem.push(false).catch(console.warn);
     }
   },
 };
@@ -2151,6 +2175,7 @@ let fillingRates = false;
 /** Kur ihtiyacı: elle girilen kura dokunulmaz. Tarih geçmişse gerçek kur, gelecekse ≈ tahmin. */
 const isManualRate = (t) => !!t.rateManual || t.rateSource === 'Elle';
 function rateNeed(t, today = todayISO()) {
+  if(t.pending&&t.loanId)return null;
   if (t.monthOnly || !t.date || isManualRate(t)) return null;
   const has = t.rate != null && t.rate !== '';
   if (t.date > today) return (!has || t.rateEst) ? 'est' : null;
@@ -2223,9 +2248,22 @@ async function syncAndFillRates() {
 }
 
 async function init() {
+  await DB.open();
+  await PCloud.restore();
   let justConnected = false;
   try { justConnected = PCloud.handleRedirect(); } catch (e) { setTimeout(() => toast(e.message, 5000), 500); }
-  await DB.open();
+  if(justConnected)await PCloud.persist();
+  if(PCloud.connected()){
+   try{
+    const saved=await DB.get('meta','pcOwner');
+    const owner=justConnected?(await PCloud.userinfo()).userid:(PCloud.conf.verifiedOwner||PCloud.conf.uid||PCloud.conf.email||(await PCloud.userinfo()).userid);
+    if(owner)PCloud.conf={...PCloud.conf,verifiedOwner:owner};
+    if(!owner||saved&&String(saved.owner)!==String(owner))throw Error(L('Farklı hesap. Yerel verileri ayırmak için başka bir tarayıcı profili kullanın.','Account mismatch. Use a separate browser profile.'));
+    await DB.put('meta',{id:'pcOwner',owner});
+   }catch(err){justConnected=false;await PCloud.disconnect();setTimeout(()=>toast(err.message,6000),700)}
+  }
+  await localCheckpoint();
+  if(store('workerUrl')&&!PCloud.bridge())setTimeout(()=>toast(L('Köprü için Ayarlar’dan adresi tekrar doğrulayın.','Reconfirm your bridge in Settings.'),7000),1200);
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch {}
   await loadAll();
   const migrated = await migrateData();
@@ -2240,7 +2278,7 @@ async function init() {
   window.addEventListener('popstate', (e) => {
     const id = e.state && e.state.prop;
     if (!$('#modal').classList.contains('hidden')) closeModal();
-    if (S.view === 'kayit' || S.view === 'tekrar') { S.view = 'kayit'; S.propOpen = id && propById(id) ? id : null; render(); }
+    if (S.view === 'kayit' || S.view === 'tekrar'|| S.view==='mortgage') { S.view = 'kayit'; S.propOpen = id && propById(id) ? id : null; render(); }
   });
   // Mülk sayfasında soldan sağa kaydırınca geri
   let sw = null;
