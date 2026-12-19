@@ -1,5 +1,7 @@
 # Mülk Defteri
 
+**Güncel sürüm: 0.11.1** — [Güncelleme, mortgage ve vergi kılavuzu](SURUM-0.11.1.md).
+
 Kişisel mülk gelir/gider takibi (PWA; eski adı Kira Defteri): iPhone ve Windows'ta tarayıcıdan çalışır.
 
 - Gelir/gider kayıtları, tekrarlayan kalemler (kira, HOA, kredi), ortak gider bölüştürme

@@ -276,3 +276,5 @@ if (typeof Categories !== 'undefined') {
   for (const c of Categories.list) if (c.en && !d[c.key]) d[c.key] = c.en;
   I18N.add(d);
 }
+
+I18N.add({'Apartman':'Apartment','Dubleks':'Duplex','Stüdyo':'Studio','Ticari':'Commercial','Ofis':'Office','Arsa':'Land','Garaj':'Garage','Ev':'House','Bahçeli ev':'Villa','Şehir':'City','Site':'Complex','Anahtar':'Key','Palmiye':'Palm','Sahil':'Coast','Bahçe':'Garden','Dağ':'Mountain'});

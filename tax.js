@@ -7,12 +7,13 @@ const RentalTax = (() => {
     TR: { label: 'Türkiye', currency: 'TRY', kind: 'cal', countries: ['TR'] },
   };
 
-  function report(properties, entries, jurisdiction, year,mode='interest') {
+  function report(properties, entries, jurisdiction, year,mode='interest',onlyVerified=false) {
     entries=entries.flatMap(t=>{
       if(t.type!=='out'||t.pending||mode==='all')return [t];
       if(t.loanId){
-       const parts=[{...t,amount:t.interest,category:'Kredi Faizi'},{...t,amount:t.principal,category:'Kredi Anapara'}];
-       return mode==='split'?parts:[parts[mode==='interest'?0:1]];
+       const parts=[{...t,amount:t.interest,category:'Kredi Faizi',interestReview:t.interestVerified!==true},{...t,amount:t.principal,category:'Kredi Anapara'}];
+       const selected=mode==='split'?parts:[parts[mode==='interest'?0:1]];
+       return onlyVerified&&jurisdiction==='AU'?selected.filter(x=>!x.interestReview&&x.amount!==0):selected.filter(x=>x.amount!==0);
       }
       if(mode!=='split'&&['Kredi',mode==='interest'?'Kredi Anapara':'Kredi Faizi'].includes(t.category))return [];
       return [t];
@@ -26,10 +27,11 @@ const RentalTax = (() => {
         const currency = entry.currency || property.currency;
         const rate = currency === config.currency ? 1 :
           jurisdiction === 'AU' && !entry.monthOnly && Number.isFinite(entry.rate) && entry.rate > 0 ? entry.rate : null;
-        return { ...entry, property, currency, reportingRate: rate,
-          reportingAmount: rate === null ? null : Math.round(entry.amount * rate * 100) / 100 };
+        const share=jurisdiction==='AU'?(property.taxShare??100)/100:1;
+        return { ...entry, property, currency, share, reportingRate: rate, interestReview:!!entry.interestReview||(entry.loanId&&entry.category==='Kredi'&&entry.interestVerified!==true),
+          reportingAmount: rate === null ? null : Math.round(entry.amount * share * rate * 100) / 100 };
       }).sort((a, b) => a.date.localeCompare(b.date));
-    return { config, period, rows, jurisdiction };
+    return { config, period, rows, jurisdiction,mode,onlyVerified };
   }
 
   function workbook(data, taxpayer) {
@@ -40,10 +42,10 @@ const RentalTax = (() => {
     const title = `${data.config.label} · ${KiraExport.periodLabel(data.period)} · ${data.config.currency}`;
     summary.set('A1', title, S.title);
     summary.set('A2', taxpayer, S.text);
-    summary.set('A3', 'Kur veya gün eksikleri ayrıca listelenir. Toplamlar kuru doğrulanmış kayıtları içerir.', S.note);
+    summary.set('A3', 'Mortgage görünümü: '+data.mode+' · Tahmini faiz/kur ve sahiplik payı işlem sayfasında. Vergi indirimi için banka belgesiyle kontrol edin.', S.note);
     const fields = [['in', 'Kira geliri'], ['out', 'Gider'], ['foreign-tax', 'Yabancı ülkede ödenen vergi']];
     const countries = [...new Set(data.rows.map((row) => row.property.country))];
-    ['Ülke', ...fields.map(([, label]) => label), 'Kur eksik', 'İşlem günü eksik']
+    ['Ülke', ...fields.map(([, label]) => label), 'Kur eksik', 'İşlem günü eksik','Faiz inceleme','Tahmini kur']
       .forEach((label, index) => summary.set(`${col(index + 1)}5`, label, S.header));
     countries.forEach((country, index) => {
       const lines = data.rows.filter((row) => row.property.country === country);
@@ -54,9 +56,9 @@ const RentalTax = (() => {
         summary.set(`${col(field + 2)}${row}`, values.reduce((sum, line) => sum + Math.round(line.reportingAmount * 100), 0) / 100, S.moneyIn);
       });
       summary.set(`E${row}`, lines.filter((line) => line.reportingAmount === null).length, S.text);
-      summary.set(`F${row}`, lines.filter((line) => line.monthOnly).length, S.text);
+      summary.set(`F${row}`, lines.filter((line) => line.monthOnly).length, S.text);summary.set(`G${row}`,lines.filter(x=>x.interestReview).length,S.text);summary.set(`H${row}`,lines.filter(x=>x.rateEst).length,S.text);
     });
-    const headers = ['Ev', 'Ülke', 'Tarih / ay', 'Tür', 'Kategori', 'Beyan satırı (yol gösterici)', 'Açıklama', 'Para birimi', 'Tutar', 'Kur', 'Kur tarihi', 'Kur kaynağı', data.config.currency, 'Ek', 'Belge'];
+    const headers = ['Ev', 'Ülke', 'Tarih / ay', 'Tür', 'Kategori', 'Beyan satırı (yol gösterici)', 'Açıklama', 'Para birimi', 'Tutar', 'Kur', 'Kur tarihi', 'Kur kaynağı', data.config.currency, 'Ek', 'Belge','Sahiplik %','Faiz kontrolü','Kur kontrolü'];
     headers.forEach((name, i) => detail.set(`${col(i + 1)}1`, name, S.header));
     data.rows.forEach((line, index) => {
       const row = index + 2;
@@ -65,14 +67,14 @@ const RentalTax = (() => {
         line.type === 'foreign-tax' ? '' : Categories.line(line.category, data.jurisdiction, line.type), line.desc, line.currency,
         line.amount, line.reportingRate, line.reportingRate === 1 && line.currency === data.config.currency ? '' : line.rateDate,
         line.reportingRate === 1 && line.currency === data.config.currency ? 'Aynı para birimi' : line.rateSource,
-        line.reportingAmount, line.ek, line.documentPath];
+        line.reportingAmount, line.ek, line.documentPath,(line.share??1)*100,line.category==='Kredi Faizi'&&line.loanId?(line.interestReview?'Tahmini / incele':'Banka doğrulamalı'):(line.interestReview?'İncele':''),line.rateEst?'Tahmini':line.reportingRate==null?'Eksik':'Kayıtlı'];
       values.forEach((value, colIndex) => {
         if (value !== undefined && value !== null) detail.set(`${col(colIndex + 1)}${row}`, value,
           [8, 12].includes(colIndex) ? S.moneyIn : S.text);
       });
     });
-    [19, 18, 20, 32, 15, 22].forEach((width, index) => summary.width(index + 1, width));
-    [16, 10, 16, 28, 20, 34, 40, 15, 14, 15, 14, 24, 14, 13, 55].forEach((width, index) => detail.width(index + 1, width));
+    [19, 18, 20, 32, 15, 22,20,20].forEach((width, index) => summary.width(index + 1, width));
+    [16, 10, 16, 28, 20, 34, 40, 15, 14, 15, 14, 24, 14, 13, 55,15,25,18].forEach((width, index) => detail.width(index + 1, width));
     // Kategori özeti — muhasebeciye beyan satırına göre gruplanmış toplamlar
     const cats = wb.addSheet('KATEGORİLER');
     cats.set('A1', `${title} · ${I18N.t('Kategori özeti')}`, S.title);

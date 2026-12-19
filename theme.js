@@ -15,7 +15,7 @@ const Appearance = (() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.surface = glass ? 'glass' : 'solid';
     document.querySelector('meta[name="theme-color"]').content = glass
-      ? (theme === 'dark' ? '#171f36' : '#e7eefb')
+      ? (theme === 'dark' ? '#151b25' : '#f4f5f7')
       : (theme === 'dark' ? '#18202a' : '#ffffff');
   }
 
