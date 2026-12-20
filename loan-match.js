@@ -168,7 +168,10 @@ function loanReconcile(p, l) {
       candidates.push({ t, x: best.x });
     }
   }
-  return { dupes, orphans, candidates, unpaid: unpaid.filter(x => !used.has(x.i)) };
+  const paired = new Set(candidates.map(c => c.t.id));
+  // Bağlanmamış ve hiçbir açık taksite denk gelmeyen eski kredi kayıtları (ör. yanlış tarihli fazla kayıt)
+  const strays = legacy.filter(t => !paired.has(t.id) && !t.loanAdjustment);
+  return { dupes, orphans, candidates, strays, unpaid: unpaid.filter(x => !used.has(x.i)) };
 }
 
 /** Bağlanmamış eski gider kayıtlarını taksitlere bağla (tutar planın tutarına düzeltilir). */
@@ -242,6 +245,15 @@ function loanReconcileHTML(p, l, r) {
         )
         .join('')}</div>`);
   }
+  if (r.strays.length)
+    parts.push(`<div class="rec-block"><h4>${mt('Hiçbir taksite denk gelmeyen eski kayıtlar|Earlier entries matching no instalment')} · ${r.strays.length}</h4>
+      <p class="small muted">${mt('Krediye bağlı değil ve açık bir taksitle eşleşmiyor. Fazlaysa silin; gerçek bir ödemeyse olduğu gibi bırakın.|Not linked and matching no open instalment. Delete if extra; leave if it is a real payment.')}</p>
+      ${r.strays
+        .map(
+          t =>
+            `<div class="rec-row"><span>${fmtDate(t.date)} · ${money(t.amount)}<span class="small muted" style="display:block">${esc(t.desc || '')}</span></span><button class="btn small" data-recdel="${esc(t.id)}">${mt('Sil|Delete')}</button></div>`,
+        )
+        .join('')}</div>`);
   if (!parts.length) return '';
   return `<section class="rec-panel" id="ml_reconcile"><h3>${mt('Eşleştirme gerekiyor|Needs matching')}</h3>${parts.join('')}</section>`;
 }
@@ -288,3 +300,39 @@ function loanReconcileBind(root, p, l, r, reopen) {
       }),
   );
 }
+
+/* ---------------- Faiz birimi (aylık / yıllık) ----------------
+ * İç hesap: sabit taksitli kredide aylık %, değişken kredide yıllık %.
+ * Kullanıcı her kredi için giriş/gösterim birimini seçer: 'm' (aylık) ya da 'y' (yıllık nominal = aylık × 12).
+ */
+function rateUnit(l) {
+  if (l.rateUnit === 'm' || l.rateUnit === 'y') return l.rateUnit;
+  return loanModel(l) === 'annuity' ? 'm' : 'y';
+}
+/** İç değeri (annuity: aylık, variable: yıllık) yıllık ve aylık olarak döndür. */
+function rateBoth(l, internal) {
+  const v = +internal || 0;
+  return loanModel(l) === 'annuity' ? { m: v, y: v * 12 } : { m: v / 12, y: v };
+}
+const fmtRate = v => '%' + (+v).toLocaleString(I18N.locale(), { maximumFractionDigits: 4 });
+/** "%1,29 aylık · %15,48 yıllık" — seçili birim önce */
+function rateLabel(l, internal) {
+  const b = rateBoth(l, internal),
+    u = rateUnit(l),
+    m = fmtRate(b.m) + mt(' aylık| monthly'),
+    y = fmtRate(b.y) + mt(' yıllık| annual');
+  return u === 'm' ? `${m} · <span class="muted">${y}</span>` : `${y} · <span class="muted">${m}</span>`;
+}
+/** Kullanıcının girdiği oranı (seçili birimde) iç değere çevir */
+function rateFromUnit(model, unit, value) {
+  if (value === null || value === undefined || isNaN(value)) return value;
+  if (model === 'annuity') return unit === 'y' ? value / 12 : value;
+  return unit === 'm' ? value * 12 : value;
+}
+function rateToUnit(model, unit, internal) {
+  if (internal === '' || internal === null || internal === undefined) return '';
+  const v = +internal;
+  if (model === 'annuity') return unit === 'y' ? +(v * 12).toFixed(6) : v;
+  return unit === 'm' ? +(v / 12).toFixed(6) : v;
+}
+const RATE_UNITS = { m: 'Aylık|Monthly', y: 'Yıllık|Annual' };

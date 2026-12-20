@@ -1004,7 +1004,17 @@ function leaseForm(p, old) {
           if (r.date > (ended || to || '9999-12-31')) fail('Kira tarihi sözleşme bitişinden sonra olamaz.', 'Rent date is after the lease end.');
         }
         if (new Set(rents.map(r => r.date)).size !== rents.length) fail('Aynı tarihte iki kira satırı var.', 'Two rent rows share a date.');
-        const recId = c.recId || (ml('adopt') && mv('adopt')) || 'lease-' + c.id;
+        // Yenilenen sözleşme: aynı mülkte hemen önceki sözleşmenin kira takibine devam et (ayrı takip açma)
+        const previous = !old
+          ? [...ds.leases]
+              .filter(x => x.id !== c.id && x.recId && x.from < from)
+              .sort((a, b) => b.from.localeCompare(a.from))[0]
+          : null;
+        const recId =
+          c.recId ||
+          (ml('adopt') && mv('adopt')) ||
+          (previous && leaseEnd(previous) >= addDays(from, -1) ? previous.recId : '') ||
+          'lease-' + c.id;
         const next = {
           ...c,
           tenantId: id,
@@ -1888,12 +1898,8 @@ function loanChangeSummary(p, l) {
   return (
     '<div class="loan-change-summary">' +
     ms(
-      l.model === 'annuity' ? 'Aylık oran|Monthly rate' : 'Güncel faiz|Current rate',
-      '%' +
-        (+(l.model === 'annuity' ? (l.statedRate ?? l.rate) : (currentRate?.value ?? l.rate))).toLocaleString(
-          I18N.locale(),
-          { maximumFractionDigits: 4 },
-        ) +
+      l.model === 'annuity' ? 'Oran|Rate' : 'Güncel faiz|Current rate',
+      rateLabel(l, l.model === 'annuity' ? (l.statedRate ?? l.rate) : (currentRate?.value ?? l.rate)) +
         (currentRate ? ' · ' + fmtDate(currentRate.date) : ''),
     ) +
     ms(

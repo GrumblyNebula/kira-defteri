@@ -2753,3 +2753,30 @@ body.modal-active {
 .relocate-row { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .relocate-row:last-child { border-bottom: 0; }
 .relocate-row strong { word-break: break-all; font-size: .9rem; }
+
+/* v0.2.1: oran + birim yan yana */
+.rate-pair { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+.rate-pair .fld { margin: 0; }
+
+/* v0.2.1: Gelir / Gider seçimi her temada belirgin */
+.seg:not(.small-seg) button.on-in,
+.seg button.on-in {
+  background: #1f8a4c;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 2px 6px #0000002a;
+}
+.seg:not(.small-seg) button.on-out,
+.seg button.on-out {
+  background: #c0392b;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 2px 6px #0000002a;
+}
+.seg button.on-in::before,
+.seg button.on-out::before {
+  content: '✓ ';
+}
+.seg:not(.small-seg) button:not(.on):not(.on-in):not(.on-out) {
+  opacity: 0.75;
+}

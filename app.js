@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.2.1';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -454,15 +454,16 @@ function plannedForMonth(k, propId) {
     const occ = recurrenceAt(r, k);
     if (!occ || p.archived || (r.leaseId && !isRental(p))) continue;
     if (D.tx.some(t => t.recurringId === r.id && t.recurPeriod === k)) continue;
+    // Sözleşme kirası: o mülkte o aya ait kira zaten kayıtlıysa (hangi tekrardan/elle girilmiş olursa olsun)
+    // ikinci bir "bekleyen" kira çıkarma. Ay: kaydın dönemi (recurPeriod), yoksa tarihi.
     if (
       r.leaseId &&
       D.tx.some(
         t =>
-          !t.recurringId &&
           t.propertyId === p.id &&
           t.type === 'in' &&
           t.category === 'Kira' &&
-          t.date.slice(0, 7) === k,
+          (t.recurPeriod || t.date.slice(0, 7)) === k,
       )
     )
       continue;
@@ -1382,7 +1383,7 @@ function viewProperty() {
       : `
         <tr class="clickable" data-tx="${t.id}">
           <td><div>${esc(t.desc)}${t.ek ? `<span class="tag">${esc(t.ek)}</span>` : ''}${t.sharedId ? '<span class="tag">ortak</span>' : ''}</div>
-          <div class="small muted">${t.monthOnly ? esc(t.date.slice(0, 7)) + ' · gün belirsiz' : fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''}</div></td>
+          <div class="small muted">${t.monthOnly ? esc(t.date.slice(0, 7)) + ' · gün belirsiz' : fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''}${t.previousDesc ? ' · ' + L('eski', 'was') + ': ' + esc(t.previousDesc) : ''}</div></td>
           <td class="num">${t.amount === null ? '<span class="tag warn">tutar yok</span>' : fmtMoney(t.amount, p.currency)}
           <div class="small muted">${t.rate ? (t.rateEst ? '≈ ' : '') + fmtMoney(t.amount * t.rate, 'AUD') : 'kur yok'}</div></td></tr>`;
   const table = type => {
@@ -1402,10 +1403,10 @@ function viewProperty() {
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
       <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div></div>
-    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
+    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
     <div class="chips" id="monthChips">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${esc(mo.name)} ${mo.y}</h3>
-      <div class="row"><button class="btn" id="openRecurring">Tekrarlayan${D.recurring.some(r => r.propertyId === p.id) ? ' kayıtlar' : ' ekle'}</button></div></div>
+</div>
     <div class="grid two">${isRental(p) || list.some(t => t.type === 'in') || planned.some(x => x.r.type === 'in') ? table('in') : ''}${table('out')}</div>
     ${planned.length || list.some(t => t.pending) ? `<p class="muted small">☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur.${Forecast.data ? ' ' + esc(Forecast.note()) + '.' : ''}</p>` : ''}
     ${(() => {
@@ -1442,11 +1443,11 @@ function viewProperty() {
   $('#propertyDocs').onclick = () => propertyDocsView(p, documentDate);
   $('#propAddEntry').onclick = () => $('#fab').click();
   $('#openRecurring').onclick = () => {
-    if (D.recurring.some(r => r.propertyId === p.id)) {
-      S.view = 'tekrar';
-      Nav.push();
-      render();
-    } else recForm({ propertyId: p.id });
+    S.propId = p.id;
+    S.view = 'tekrar';
+    Nav.push();
+    render();
+    window.scrollTo(0, 0);
   };
   $$('[data-m]').forEach(
     b =>
@@ -2405,31 +2406,50 @@ async function updateDocPath(docId, tx, p) {
 
 // ---------------- TEKRARLAYAN ----------------
 function viewTekrar() {
-  const groups = D.props
-    .filter(p => p.id === S.propId)
-    .map(p => {
-      const rs = D.recurring.filter(r => r.propertyId === p.id);
-      return `<div class="card"><h3>${esc(p.name)}</h3>${
-        rs.length
-          ? rs
-              .map(r => {
-                const rem = remainingInstallments(r);
-                return `<div class="item due" data-r="${r.id}">
-        <div><div class="t">${esc(r.desc)} ${r.active === false ? '<span class="tag">pasif</span>' : ''}<span class="tag ${r.type}">${r.type === 'in' ? 'gelir' : 'gider'}</span></div>
-        <div class="s">Her ayın ${r.day}'i · ${r.start ? 'başlangıç ' + r.start : ''}${r.end ? ' · son ' + r.end + (rem !== null ? ` (${rem} kaldı)` : '') : ''}</div></div>
-        <div class="t">${fmtMoney(r.amount, p.currency)}</div></div>`;
-              })
-              .join('')
-          : '<div class="muted small">Tekrarlayan kayıt yok</div>'
-      }</div>`;
-    })
-    .join('');
+  const p = propById(S.propId);
+  if (!p) {
+    S.view = 'kayit';
+    return render();
+  }
+  const today = todayISO();
+  // Sözleşmeden gelen kira: yalnız sürmekte olan / gelecekteki sözleşmeler (bitenler Kiracı bilgileri'nde)
+  const rs = D.recurring.filter(
+    r => r.propertyId === p.id && (!r.leaseId || (r.lease && leaseEnd(r.lease) >= today)),
+  );
+  const row = r => {
+    const rem = r.leaseId ? null : remainingInstallments(r);
+    const amount = r.leaseId ? rentAt(r.lease, today) || r.amount : r.amount;
+    return `<div class="item due" data-r="${esc(r.id)}" data-lease="${esc(r.leaseId || '')}">
+        <div><div class="t">${esc(r.desc)} ${r.leaseId ? `<span class="tag in">${L('sözleşmeden', 'from lease')}</span>` : ''}${r.active === false ? ' <span class="tag">' + L('pasif', 'inactive') + '</span>' : ''}</div>
+        <div class="s">${L(`Her ayın ${r.day}'i`, `Day ${r.day} monthly`)}${r.start ? ' · ' + L('başlangıç', 'from') + ' ' + r.start : ''}${r.end ? ' · ' + L('son', 'until') + ' ' + r.end + (rem !== null ? ` (${rem} ${L('kaldı', 'left')})` : '') : ''}</div></div>
+        <div class="t">${fmtMoney(amount, p.currency)}</div></div>`;
+  };
+  const block = (type, title) => {
+    const list = rs.filter(r => r.type === type);
+    return `<div class="card"><div class="spread"><h3>${title}</h3><button class="btn small" data-radd="${type}">+ ${title}</button></div>${
+      list.length ? list.map(row).join('') : `<div class="muted small">${L('Tekrarlayan kayıt yok', 'No recurring entries')}</div>`
+    }</div>`;
+  };
   $('#view').innerHTML =
-    `<div class="prop-head"><button class="back-btn" id="recordsBack">‹ <span>${esc(propById(S.propId)?.name || 'Kayıtlar')}</span></button></div><h2>Tekrarlayan kayıtlar</h2>
-    <p class="muted small" style="margin-top:-6px">Kira, aidat/HOA ve kredi gibi her ay tekrar edenler. Her ay Özet ekranında "bekleyen" olarak çıkar; sen "Yattı/Ödendi" dersin.</p>
-    <div class="list">${groups}</div><button class="fab" id="fab" aria-label="Ekle">+</button>`;
-  $$('[data-r]').forEach(x => (x.onclick = () => recForm(D.recurring.find(r => r.id === x.dataset.r))));
-  $('#fab').onclick = () => recForm({});
+    `<div class="prop-head"><button class="back-btn" id="recordsBack">‹ <span>${esc(p.name)}</span></button></div><h2>${L('Tekrarlayan kayıtlar', 'Recurring entries')}</h2>
+    <p class="muted small" style="margin-top:-6px">${L('Her ay tekrar eden gelir ve giderler. Sözleşmeden gelen kira burada da görünür; değiştirmek için dokununca Kiracı bilgileri açılır. Her ay "bekleyen" olarak çıkar, sen "Yattı/Ödendi" dersin.', 'Monthly income and expenses. Rent from a lease shows here too; tap it to open Tenants. Each month they appear as pending until you confirm.')}</p>
+    <div class="list">${block('in', L('Gelir', 'Income'))}${block('out', L('Gider', 'Expense'))}</div>`;
+  $$('[data-r]').forEach(
+    x =>
+      (x.onclick = () => {
+        if (x.dataset.lease) return openSub('lease');
+        recForm(D.recurring.find(r => r.id === x.dataset.r));
+      }),
+  );
+  $$('[data-radd]').forEach(
+    b =>
+      (b.onclick = () =>
+        recForm(
+          b.dataset.radd === 'out'
+            ? { type: 'out', category: '', desc: '', propertyId: p.id }
+            : { type: 'in', propertyId: p.id, category: 'Diğer', desc: '' },
+        )),
+  );
   $('#recordsBack').onclick = () => {
     if (history.state?.app && history.state.view === 'tekrar') return history.back();
     S.view = 'kayit';

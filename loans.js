@@ -20,8 +20,9 @@ function loanRefresh() {
     if (l.closed) continue;
     for (const x of plan.rows)
       if (!x.actual && x.date >= l.track && x.amount > 0) {
+        // Bu taksite denk gelen bağlanmamış eski kayıt varsa ikinci bir "bekleyen" açma; eşleştirme listesinde çıkar
+        if (legacyPayments(p, l, x).length) continue;
         const duplicate =
-          legacyPayments(p, l, x).length > 0 ||
           D.recurring.some(
             r =>
               r.active !== false &&
@@ -190,13 +191,13 @@ function loanView() {
           next = rows.find(x => !x.actual && x.date >= l.track && x.amount),
           last = rows.filter(x => x.actual).at(-1),
           pct = Math.round((100 * a.length) / l.n);
-        return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed ? mt('Arşiv|Archived') : loanModel(l) === 'annuity' ? mt('Sabit taksitli|Fixed instalment') + ' · %' + (+(l.statedRate ?? l.rate)).toLocaleString(I18N.locale(), { maximumFractionDigits: 4 }) + mt(' aylık| monthly') : mt('Değişken|Variable') + ' · %' + (loanChanges(l).currentRate?.value ?? l.rate)}</span></div>
+        return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed ? mt('Arşiv|Archived') : loanModel(l) === 'annuity' ? mt('Sabit taksitli|Fixed instalment') + ' · ' + rateLabel(l, l.statedRate ?? l.rate) : mt('Değişken|Variable') + ' · ' + rateLabel(l, loanChanges(l).currentRate?.value ?? l.rate)}</span></div>
    <small>${mt(loanModel(l) === 'annuity' ? 'Kalan anapara|Remaining principal' : 'Güncel tahmini borç|Estimated current debt')}</small><h2>${money(loanModel(l) === 'annuity' ? (rows.filter(x => x.date <= todayISO()).at(-1)?.contract ?? l.balance) : (z.snapshot?.balance ?? last?.balance ?? l.balance))}</h2>
    <progress value="${pct}" max="100"></progress><div class="spread">${a.length} / ${l.n} ${mt('onaylandı|confirmed')}<span>${pct}%</span></div></div>
    ${loanChangeSummary(p, l)}${!l.closed && next ? ms('Sıradaki açık taksit|Next open payment', `${fmtDate(next.scheduled || next.date)} · ${money(next.amount)}`) : ''}
    ${loanModel(l) === 'annuity' ? ms('Kalan taksit toplamı|Remaining instalments total', money(rows.filter(x => x.date > todayISO()).reduce((s, x) => s + x.amount, 0))) + ms('Ödenen / kalan taksit|Paid / remaining', rows.filter(x => x.date <= todayISO()).length + ' / ' + rows.filter(x => x.date > todayISO()).length) : ''}${ms('Kayıtlı faiz payı|Recorded interest portion', sum('interest')) + ms('Ödenen anapara|Principal paid', sum('principal')) + ms('Toplam ödeme|Payments', sum('amount')) + ms('Son vade|Last due', fmtDate(rows.at(-1)?.date || l.first)) + ms('Tahmini kalan borç · plan sonu|Projected residual', money(z.remaining)) + ms('Offset tasarrufu · tahmin|Estimated offset savings', money(z.saved))}
    ${ms('Bugüne kadar tahmini kesilen faiz|Estimated interest charged to date', money(z.snapshot?.interest || 0))}${l.method === 'daily' ? ms('Faiz kesintisi · doğrulanmış|Verified interest postings', money(z.postings.filter(x => x.verified && x.date <= todayISO()).reduce((n, x) => n + x.amount, 0))) : ''}${D.tx.some(t => t.loanId === l.id && t.pending && t.possibleDuplicate) ? '<p class="late small">' + mt('Mevcut giderle eşleşebilecek taksit var. Ödeme planında kontrol edin.|Possible duplicate expense; reconcile in schedule.') + '</p>' : ''}${loanAnalytics(l, p, z)}
-   ${(r => { const n = r.candidates.length + r.dupes.length + r.orphans.length; return n ? `<div class="alert small">${L(`${n} ödeme eşleştirme bekliyor · Taksitler ve tarihler'e bakın`, `${n} payments need matching · see Instalments and dates`)}</div>` : ''; })(loanReconcile(p, l))}
+   ${(r => { const n = r.candidates.length + r.dupes.length + r.orphans.length + r.strays.length; return n ? `<div class="alert small">${L(`${n} ödeme eşleştirme bekliyor · Taksitler ve tarihler'e bakın`, `${n} payments need matching · see Instalments and dates`)}</div>` : ''; })(loanReconcile(p, l))}
    <div class="row">${mb('plan' + l.id, 'Taksitler ve tarihler|Instalments and dates', 'primary') + mb('event' + l.id, loanModel(l) === 'variable' ? 'Faiz, offset ve hareketler|Rates, offset & events' : 'Ek ödeme ve kontrol|Extra & checks') + mb('edit' + l.id, 'Düzenle|Edit') + mb('sim' + l.id, 'Simülasyon|Simulate') + mb('bulk' + l.id, 'Geçmişi onayla|Confirm history')}</div></section>`;
       })
       .join('') +
@@ -262,11 +263,13 @@ function loanEdit(p, old) {
     a_first: model === 'annuity' ? o.first || '' : '',
     a_n: model === 'annuity' ? (o.n ?? '') : '',
     a_bank: model === 'annuity' ? o.bank || '' : '',
-    a_rate: model === 'annuity' ? (o.statedRate ?? o.rate ?? '') : '',
+    a_unit: model === 'annuity' && old ? rateUnit(o) : au ? 'y' : 'm',
+    a_rate: model === 'annuity' ? rateToUnit('annuity', model === 'annuity' && old ? rateUnit(o) : au ? 'y' : 'm', o.statedRate ?? o.rate ?? '') : '',
     a_business: model === 'annuity' && ['tr', 'weekend', 'none'].includes(o.business) ? o.business : 'tr',
     v_balance: model === 'variable' ? (o.balance ?? '') : '',
     v_asof: model === 'variable' ? o.start || todayISO() : todayISO(),
-    v_rate: model === 'variable' ? (o.rate ?? '') : '',
+    v_unit: model === 'variable' && old ? rateUnit(o) : p.country === 'TR' ? 'm' : 'y',
+    v_rate: model === 'variable' ? rateToUnit('variable', model === 'variable' && old ? rateUnit(o) : p.country === 'TR' ? 'm' : 'y', o.rate ?? '') : '',
     v_bank: model === 'variable' ? o.bank || '' : '',
     v_freq:
       model === 'variable' && ['fortnight', 'weekly', 'monthly'].includes(o.freq) ? o.freq : 'fortnight',
@@ -287,12 +290,12 @@ function loanEdit(p, old) {
   <section class="formgroup" data-show="annuity"><div class="fields2">
    ${F('a_balance', 'Anapara (çekilen kredi)|Principal borrowed') + F('a_bank', 'Taksit tutarı (bankadaki)|Instalment (from bank)')}
    ${F('a_first', 'İlk taksit tarihi|First instalment date', 'date') + F('a_n', 'Taksit sayısı|Number of instalments', 'int')}
-   ${F('a_rate', 'Aylık faiz / kâr oranı (%)|Monthly rate (%)') + F('a_start', 'Kredi kullanım tarihi (ödemesiz dönem varsa)|Loan drawdown date (if grace period)', 'date')}
+   <div class="rate-pair">${F('a_rate', 'Faiz / kâr oranı (%)|Rate (%)') + field('a_unit', 'Birim|Unit', vals.a_unit, RATE_UNITS)}</div>${F('a_start', 'Kredi kullanım tarihi (ödemesiz dönem varsa)|Loan drawdown date (if grace period)', 'date')}
   </div>${field('a_business', 'Taksit günü tatile denk gelirse|If due date is a holiday', vals.a_business, { tr: 'Hafta sonu ve resmi tatilde sonraki iş günü|Next business day (weekends & TR holidays)', weekend: 'Hafta sonunda sonraki iş günü|Next business day (weekends)', none: 'Takvim günü|Calendar day' })}
   <p class="small muted">${mt('Taksit tutarını bankadan aynen gir; uygulama gerçek oranı ve ödemesiz dönemin faizini bundan hesaplar. Oran sadece taksit boşsa kullanılır.|Enter the instalment exactly as the bank shows; the app derives the exact rate and grace-period interest. The rate is only used if the instalment is blank.')}</p></section>
   <section class="formgroup" data-show="variable"><div class="fields2">
    ${F('v_balance', 'Bakiye|Balance') + F('v_asof', 'Bakiye tarihi|Balance date', 'date')}
-   ${F('v_rate', 'Yıllık faiz (%)|Annual rate (%)') + F('v_bank', 'Taksit tutarı|Repayment')}
+   <div class="rate-pair">${F('v_rate', 'Faiz (%)|Rate (%)') + field('v_unit', 'Birim|Unit', vals.v_unit, RATE_UNITS)}</div>${F('v_bank', 'Taksit tutarı|Repayment')}
    ${field('v_freq', 'Ödeme sıklığı|Frequency', vals.v_freq, { fortnight: '14 günde bir|Fortnightly', weekly: 'Haftalık|Weekly', monthly: 'Aylık|Monthly' }) + F('v_first', 'Sonraki taksit tarihi|Next repayment date', 'date')}
    ${F('v_post', 'Faiz kesim günü|Interest posting day', 'int') + F('v_offset', 'Offset bakiyesi (isteğe bağlı)|Offset balance (optional)')}
   </div>${field('v_business', 'İş günü kuralı|Business day rule', vals.v_business, { sa: 'SA tatilleri ve hafta sonu|SA holidays & weekends', weekend: 'Hafta sonu|Weekends', none: 'Takvim günü|Calendar days' })}
@@ -345,7 +348,7 @@ function loanEdit(p, old) {
             first = mv('a_first'),
             n = num('a_n'),
             bankIn = num('a_bank'),
-            stated = num('a_rate'),
+            stated = rateFromUnit('annuity', mv('a_unit'), num('a_rate')),
             start = mv('a_start');
           if (!(balance > 0)) err('a_balance', 'Anapara gerekli', 'Principal required');
           if (!M.valid(first)) err('a_first', 'İlk taksit tarihi gerekli', 'First instalment date required');
@@ -386,6 +389,7 @@ function loanEdit(p, old) {
             bank,
             rate: r * 100,
             statedRate: stated ?? undefined,
+            rateUnit: mv('a_unit'),
             loanStart: start || '',
             start: M.month(first, -1),
             first,
@@ -407,7 +411,7 @@ function loanEdit(p, old) {
         }
         const balance = num('v_balance'),
           asof = mv('v_asof'),
-          rate = num('v_rate'),
+          rate = rateFromUnit('variable', mv('v_unit'), num('v_rate')),
           bank = num('v_bank'),
           freq = mv('v_freq'),
           first = mv('v_first'),
@@ -429,6 +433,7 @@ function loanEdit(p, old) {
         return {
           ...keep,
           model: 'variable',
+          rateUnit: mv('v_unit'),
           kind: 'Variable',
           method: 'daily',
           freq,
@@ -470,19 +475,9 @@ function loanEdit(p, old) {
           if (a.model === 'annuity') {
             h +=
               (a.statedRate != null && num('a_bank') > 0
-                ? ms(
-                    'Hesaplanan oran|Derived rate',
-                    '%' +
-                      a.rate.toLocaleString(I18N.locale(), { maximumFractionDigits: 4 }) +
-                      ' · ' +
-                      mt('bankanın yazdığı|bank states') +
-                      ' %' +
-                      (+a.statedRate).toLocaleString(I18N.locale(), { maximumFractionDigits: 4 }),
-                  )
-                : ms(
-                    'Aylık oran|Monthly rate',
-                    '%' + a.rate.toLocaleString(I18N.locale(), { maximumFractionDigits: 4 }),
-                  )) +
+                ? ms('Hesaplanan oran|Derived rate', rateLabel(a, a.rate)) +
+                  ms('Bankanın yazdığı|Bank states', rateLabel(a, a.statedRate))
+                : ms('Oran|Rate', rateLabel(a, a.rate))) +
               (num('a_bank') > 0 ? '' : ms('Hesaplanan taksit|Calculated instalment', money(a.bank))) +
               ms('Ödenen / kalan taksit|Paid / remaining', done.length + ' / ' + left.length) +
               (next
@@ -555,6 +550,17 @@ function loanEdit(p, old) {
       }
       $$('#ml_model button', root).forEach(b => (b.onclick = () => setModel(b.dataset.model)));
       $('.mlform', root).oninput = preview;
+      // Birim değişince girilen oranı çevir (anlam korunur: %1,29 aylık → %15,48 yıllık)
+      for (const [unitK, rateK, mdl] of [['a_unit', 'a_rate', 'annuity'], ['v_unit', 'v_rate', 'variable']]) {
+        let prevUnit = mv(unitK);
+        ml(unitK).addEventListener('change', () => {
+          const v = num(rateK);
+          if (v != null && !isNaN(v))
+            ml(rateK).value = String(+rateToUnit(mdl, mv(unitK), rateFromUnit(mdl, prevUnit, v)).toFixed(4)).replace('.', ',');
+          prevUnit = mv(unitK);
+          preview();
+        });
+      }
       setModel(model);
       mc('cancel', requestCloseModal);
       if (old)
@@ -821,6 +827,7 @@ function paymentRecord(p, l, x, t, { date, amount, interest, fx, verified, legac
   if (legacy)
     rec = {
       ...rec,
+      previousDesc: legacy.previousDesc || (legacy.desc && legacy.desc !== rec.desc ? legacy.desc : undefined),
       rate: legacy.rate,
       rateManual: legacy.rateManual,
       rateEst: legacy.rateEst,
@@ -1169,7 +1176,7 @@ function loanEvents(p, l, tab) {
     `<div class="spread ev-row"><span>${fmtDate(e.date)} · ${esc(mt(mlKinds[e.kind] || e.kind))}${e.kind === 'offset' && accounts.length > 1 ? ' · ' + esc(e.account || 'main') : ''}${e.kind === 'bank' && e.note ? ' · ' + esc(e.note) : ''}</span><span class="row" style="gap:6px;flex-wrap:nowrap"><strong>${e.kind === 'rate' ? '%' + esc(String(e.value)) : money(e.value)}</strong>${mb('remove' + i, '×')}</span></div>`;
   let body = '';
   if (tab === 'rate') {
-    body = `<div class="formgroup"><h4>${mt('Faiz değişikliği ekle|Add rate change')}</h4><div class="fields2">${field('rDate', 'Yeni faizin başladığı gün|Rate effective date', today, 'date') + field('rRate', 'Yeni yıllık faiz (%)|New annual rate (%)', '')}</div>
+    body = `<div class="formgroup"><h4>${mt('Faiz değişikliği ekle|Add rate change')}</h4><div class="fields2">${field('rDate', 'Yeni faizin başladığı gün|Rate effective date', today, 'date') + field('rRate', rateUnit(l) === 'm' ? 'Yeni aylık faiz (%)|New monthly rate (%)' : 'Yeni yıllık faiz (%)|New annual rate (%)', '')}</div>
    <div class="fields2">${field('rBank', 'Yeni taksit (öneri, düzeltebilirsin)|New repayment (suggested, editable)', '') + field('rBankDate', 'Yeni taksit hangi ödemeden itibaren|New repayment from', '', 'date')}</div>
    <label class="mlcheck"><input type="checkbox" id="ml_keep"> ${mt('Taksiti değiştirme (aynı tutarı ödemeye devam)|Keep repayment unchanged (pay the same)')}</label>
    <p class="small muted" id="ml_rHint"></p><div class="row">${mb('addRate', 'Ekle|Add', 'primary')}</div></div>
@@ -1193,7 +1200,7 @@ function loanEvents(p, l, tab) {
   }
   openModal(
     `<div class="spread"><h3>${esc(l.name)}</h3>${mb('exit', 'Kapat|Close')}</div>
-  <div class="loan-sum">${variable ? ms('Güncel faiz|Current rate', '%' + (+curRate).toLocaleString(I18N.locale(), { maximumFractionDigits: 4 })) + ms('Güncel taksit|Current repayment', money(curBank)) + (curOff ? ms('Offset', '≈ ' + money(curOff)) : '') : ''}${ms('Tahmini bakiye|Estimated balance', money(loanModel(l) === 'annuity' ? (z.rows.filter(x => x.date <= today).at(-1)?.contract ?? l.balance) : (snap?.balance ?? l.balance)))}</div>
+  <div class="loan-sum">${variable ? ms('Güncel faiz|Current rate', rateLabel(l, curRate)) + ms('Güncel taksit|Current repayment', money(curBank)) + (curOff ? ms('Offset', '≈ ' + money(curOff)) : '') : ''}${ms('Tahmini bakiye|Estimated balance', money(loanModel(l) === 'annuity' ? (z.rows.filter(x => x.date <= today).at(-1)?.contract ?? l.balance) : (snap?.balance ?? l.balance)))}</div>
   ${tabs.length > 1 ? `<div class="seg ev-tabs">${tabs.map(([k, t]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${mt(t)}</button>`).join('')}</div>` : ''}
   ${body}${z.error ? '<p class="late">' + esc(z.error) + '</p>' : ''}`,
     root => {
@@ -1227,7 +1234,7 @@ function loanEvents(p, l, tab) {
         const days = { weekly: 7, fortnight: 14 }[l.freq];
         const suggest = () => {
           const date = mv('rDate'),
-            rate = parseAmount(mv('rRate'));
+            rate = rateFromUnit(loanModel(l), rateUnit(l), parseAmount(mv('rRate')));
           ml('rBank').disabled = ml('rBankDate').disabled = ml('keep').checked;
           if (!M.valid(date) || !(rate >= 0)) {
             ml('rHint').textContent = '';
@@ -1254,7 +1261,7 @@ function loanEvents(p, l, tab) {
         );
         mc('addRate', async () => {
           const date = mv('rDate'),
-            rate = parseAmount(mv('rRate'));
+            rate = rateFromUnit(loanModel(l), rateUnit(l), parseAmount(mv('rRate')));
           if (!M.valid(date) || !(rate >= 0 && rate <= 50))
             throw Error(mt('Tarih ve faizi kontrol et.|Check date and rate.'));
           locked(date);
