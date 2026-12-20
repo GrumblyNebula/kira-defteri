@@ -1,6 +1,8 @@
 
 'use strict';
 const Mortgage=(()=>{
+ // TR sabit tarihli resmi tatiller (dini bayramlar her yıl değiştiği için elle eklenir)
+ const TR_FIXED=['01-01','04-23','05-01','05-19','07-15','08-30','10-29'];
  const day=86400000,time=d=>Date.parse(d+'T00:00:00Z'),iso=t=>new Date(t).toISOString().slice(0,10);
  const valid=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(time(d))&&iso(time(d))===d;
  const shift=(d,n)=>iso(time(d)+n*day);
@@ -69,13 +71,14 @@ const Mortgage=(()=>{
   function isBusiness(d){
    const w=new Date(time(d)).getUTCDay();
    if(w===0||w===6||manual.has(d))return false;
+   if(l.business==='tr'&&TR_FIXED.includes(d.slice(5)))return false;
    if(l.business==='sa'){
     const y=+d.slice(0,4);if(!years.has(y))years.set(y,new Set(saHolidays(y)));
     if(years.get(y).has(d))return false;
    }
    return true;
   }
-  function next(d){if(!l.business||l.business==='none')return d;while(!isBusiness(d))d=shift(d,1);return d}
+  function next(d){if(!l.business||l.business==='none')return d;let k=0;while(!isBusiness(d)&&k++<30)d=shift(d,1);return d}
   return {isBusiness,next};
  }
  function suggestion(l,b,r,n){
@@ -93,6 +96,8 @@ const Mortgage=(()=>{
   const monthly=l.method==='monthly',cal=calendar(l),business=!!l.business&&l.business!=='none'&&!monthly;
   let rate=l.rate,bank=l.bank,bal=l.balance,accrued=0,billed=0,saved=0,interest=0,added=0,variance=0,fees=0;
   const offset=new Map([['main',l.offset]]),off=()=>[...offset.values()].reduce((s,x)=>s+x,0);
+  // Sabit taksitli (annuity) model: ödemesiz dönemde biriken faiz bakiyeye eklenir (opening); vergi için faiz sayılır ve taksitlere oransal dağıtılır.
+  const annuity=l.model==='annuity'&&l.method==='monthly',capFactor=annuity&&l.grace==='manual'&&l.opening>0?l.balance/l.opening:1;
   if(monthly)bal=l.grace==='manual'?l.opening:bal*(l.grace==='simple'?1+rate/100*l.skip:l.grace==='compound'?(1+rate/100)**l.skip:1);
   const initial=bal,initialSuggestion=suggestion(l,bal,rate/100,l.n-l.io);
   let regular=initialSuggestion.selected??initialSuggestion.value;
@@ -158,11 +163,11 @@ const Mortgage=(()=>{
       const charge=round(accrued);bal+=charge;interest+=charge;billed+=charge;accrued=0;
      }
      const expected=round(Math.min(bal,requested)),amount=actual?.amount??expected;
-     const estInterest=round(Math.min(amount,billed)),part=actual?.interest??estInterest;
-     if(actual&&monthly){const allocated=actual.interestVerified===false?estInterest:part;bal+=allocated-estInterest;interest+=allocated-estInterest;variance+=allocated-estInterest;billed+=allocated-estInterest}
-     billed=Math.max(0,round(billed-(monthly&&actual?.interestVerified!==false?part:estInterest)));
+     const rawInterest=round(Math.min(amount,billed)),estInterest=annuity?round(amount-round((amount-rawInterest)*capFactor)):rawInterest,part=actual?.interest??estInterest;
+     if(actual&&monthly&&!annuity){const allocated=actual.interestVerified===false?estInterest:part;bal+=allocated-estInterest;interest+=allocated-estInterest;variance+=allocated-estInterest;billed+=allocated-estInterest}
+     billed=Math.max(0,round(billed-(annuity?rawInterest:monthly&&actual?.interestVerified!==false?part:estInterest)));
      bal=Math.max(0,round(bal-amount));
-     rows.push({date,scheduled,i,amount,expected,interest:part,estInterest,principal:round(amount-part),balance:bal,rate,off:off(),saved:round(saved),accrued:round(accrued),charged:round(interest),variance:round(variance),added,actual,before});
+     rows.push({date,scheduled,i,amount,expected,interest:part,estInterest,principal:round(amount-part),balance:bal,contract:annuity?round(bal*capFactor):bal,rate,off:off(),saved:round(saved),accrued:round(accrued),charged:round(interest),variance:round(variance),added,actual,before});
      for(const e of balances)checks.push({date:next,estimate:round(bal),actual:e.value,diff:round(e.value-bal)});
      break;
     }
@@ -170,7 +175,7 @@ const Mortgage=(()=>{
    }
   }
   if(asOf&&!snapshot){snapshot=asOf<l.start?{date:asOf,balance:0,accrued:0,interest:0,rate:l.rate,offset:0,fees:0,saved:0}:takeSnapshot()}
-  return {rows,postings,checks,snapshot,initial:round(initial),suggested:round(initialSuggestion.value),monthlySuggested:round(initialSuggestion.monthly),remaining:round(bal+accrued),saved:round(saved),interest:round(interest+accrued+initial-l.balance),fees:round(fees)};
+  return {rows,postings,checks,snapshot,capFactor,initial:round(initial),suggested:round(initialSuggestion.value),monthlySuggested:round(initialSuggestion.monthly),remaining:round(bal+accrued),saved:round(saved),interest:round(interest+accrued+initial-l.balance),fees:round(fees)};
  }
  function reminders(l,rows,today,end){
   const out=[];if(!l.notify||l.closed)return out;

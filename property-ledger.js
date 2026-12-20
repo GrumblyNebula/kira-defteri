@@ -20,18 +20,17 @@ async function valueFX(date){
 function valueView(){
  const p=propById(S.propOpen);if(!p)return subBack();
  const rows=valueRows(p),latest=rows.at(-1),currency=p.currency;
- const debt=D.loans.filter(l=>l.propertyId===p.id&&!l.closed).reduce((sum,l)=>sum+(plans.get(l.id)?.snapshot?.balance??l.balance),0);
+ const debt=D.loans.filter(l=>l.propertyId===p.id&&!l.closed).reduce((sum,l)=>sum+loanDebt(l),0);
  $('#view').innerHTML=sectionHead(p,L('Değer','Value'))+
  '<div class="card value-overview"><div class="spread"><span class="muted">'+L('Güncel piyasa değeri','Current market value')+'</span><button class="link" id="valueCost">'+L('Alış bilgileri','Purchase details')+'</button></div>'+
  '<h2 class="big-number">'+(latest?fmtMoney(latest.amount,currency):'—')+'</h2>'+
  (latest?'<div class="value-currencies">'+['AUD','TRY','USD'].filter(c=>c!==currency).map(c=>'<span>'+fmtMoney(valueConvert(latest,currency,c),c)+'</span>').join('')+'</div><p class="small muted">'+fmtDate(latest.date)+'</p>':'')+
- ms('Alış bedeli|Purchase price',p.cost?fmtMoney(p.cost,currency)+(p.bought?' · '+fmtDate(p.bought):''):'—')+
- (p.cost&&latest?ms('Yerel değer değişimi|Local value change',fmtMoney(latest.amount-p.cost,currency)+' · '+fmtNum((latest.amount/p.cost-1)*100)+'%'):'')+
+ acqSummaryHTML(p,latest)+
  ms('Güncel tahmini borç|Estimated current debt',fmtMoney(debt,currency))+(latest?ms('Tahmini öz sermaye|Estimated equity',fmtMoney(latest.amount-debt,currency)):'')+'</div>'+
  '<div class="spread section-title"><h3>'+L('Değerleme geçmişi','Valuation history')+'</h3><button class="btn primary small" id="valueAdd">+ '+L('Değer ekle','Add value')+'</button></div>'+
  (rows.length?'<div class="card history-list">'+[...rows].reverse().map(v=>'<button class="history-row" data-v="'+esc(v.id)+'"><div class="spread"><strong>'+fmtDate(v.date)+'</strong><strong>'+fmtMoney(v.amount,currency)+'</strong></div><div class="value-currencies">'+['AUD','TRY','USD'].filter(c=>c!==currency).map(c=>'<span>'+fmtMoney(valueConvert(v,currency,c),c)+'</span>').join('')+'</div>'+(v.note?'<p class="small muted">'+esc(v.note)+'</p>':'')+'<small class="muted">'+(v.rateDate?L('Kur','FX')+' · '+fmtDate(v.rateDate):L('Döviz kuru eksik','FX unavailable'))+'</small></button>').join('')+'</div>':'<div class="card empty">'+L('Henüz değerleme yok','No valuations yet')+'</div>')+
  '<button class="btn block" id="valueGraph" '+(rows.length<2?'disabled':'')+'>'+L(S.valueGraph?'Grafiği gizle':'Grafikle göster',S.valueGraph?'Hide chart':'Show chart')+'</button><div id="valueChart"></div>';
- $('#subBack').onclick=subBack;$('#valueAdd').onclick=()=>valueForm(p);$('#valueCost').onclick=()=>purchaseForm(p);
+ $('#subBack').onclick=subBack;$('#valueAdd').onclick=()=>valueForm(p);$('#valueCost').onclick=()=>purchaseForm(p);if($('#cgtAdd'))$('#cgtAdd').onclick=()=>{valueForm(p);const d=ml('vdate');if(d)d.value=residentFrom()};
  $$('[data-v]').forEach(b=>b.onclick=()=>valueForm(p,rows.find(v=>v.id===b.dataset.v)));
  $('#valueGraph').onclick=()=>{S.valueGraph=!S.valueGraph;render()};
  if(S.valueGraph&&rows.length>1)drawValueChart(p,rows);
@@ -46,11 +45,75 @@ function drawValueChart(p,rows){
  const x=v=>62+(Date.parse(v.date)-start)/Math.max(1,end-start)*276,y=v=>160-v.value/max*134;
  plot.innerHTML='<div class="spread"><strong>'+esc(fmtMoney(pts.at(-1).value,cur))+'</strong><span>'+fmtNum((pts.at(-1).value/pts[0].value-1)*100)+'%</span></div><svg viewBox="0 0 354 190" role="img" aria-label="'+esc(L('Değer değişimi','Value history'))+'">'+[0,1,2,3].map(i=>'<line x1="62" x2="338" y1="'+(160-i*44)+'" y2="'+(160-i*44)+'" stroke="currentColor" opacity=".13"/><text x="57" y="'+(164-i*44)+'" font-size="9" text-anchor="end" fill="currentColor">'+esc(new Intl.NumberFormat(I18N.locale(),{notation:'compact',maximumFractionDigits:1}).format(max*i/3))+'</text>').join('')+rows.slice(0,-1).map((v,i)=>{const a=valueConvert(v,p.currency,cur),b=valueConvert(rows[i+1],p.currency,cur);return a!==null&&b!==null?'<line stroke="var(--brand)" stroke-width="2.4" x1="'+x(v)+'" y1="'+y({value:a})+'" x2="'+x(rows[i+1])+'" y2="'+y({value:b})+'"/>':''}).join('')+pts.map(v=>'<circle fill="var(--brand)" cx="'+x(v)+'" cy="'+y(v)+'" r="3.5"><title>'+esc(fmtDate(v.date)+' · '+fmtMoney(v.value,cur))+'</title></circle>').join('')+'<text x="62" y="182" font-size="10" fill="currentColor">'+fmtDate(rows[0].date)+'</text><text x="338" y="182" font-size="10" text-anchor="end" fill="currentColor">'+fmtDate(rows.at(-1).date)+'</text></svg>'+(pts.length!==rows.length?'<p class="small muted">'+L('Eksik kur olan tarihlerde çizgi kesilir.','Missing exchange rates leave a gap.')+'</p>':'');
 }
+// ---- Alış kaydı (v0.12): bedel, kredi, peşinat/deposit, döviz bozdurma, masraflar; CGT maliyet tabanı ----
+function acqOf(p){const a=p.acq&&typeof p.acq==='object'?p.acq:{};return {price:a.price??p.cost??null,date:a.date||p.bought||'',loan:a.loan??null,deposits:Array.isArray(a.deposits)?a.deposits:[],fx:Array.isArray(a.fx)?a.fx:[],costs:Array.isArray(a.costs)?a.costs:[],rates:a.rates||null,rateDate:a.rateDate||'',note:a.note||''}}
+const acqCostTotal=a=>a.costs.reduce((s,c)=>s+(+c.amount||0),0);
+function residentFrom(){const v=store('auResidentFrom');return Mortgage.valid(v)?v:''}
+/** CGT maliyet tabanı (yol gösterici): mukim olmadan önce alınan mülkte mukimlik günündeki piyasa değeri, sonra alınanda alış bedeli + masraflar */
+function cgtBase(p){
+ const a=acqOf(p),res=residentFrom();if(!a.date||!(a.price>0))return null;
+ if(res&&a.date<res){const v=valueRows(p).find(x=>x.date===res);return v?{kind:'resident',date:res,amount:v.amount,aud:valueConvert(v,p.currency,'AUD')}:{kind:'resident',date:res,missing:true}}
+ const amount=a.price+acqCostTotal(a);return {kind:'cost',date:a.date,amount,aud:a.rates?valueConvert({amount,rates:a.rates},p.currency,'AUD'):null};
+}
+function acqSummaryHTML(p,latest){
+ const a=acqOf(p),cur=p.currency;if(!(a.price>0))return ms('Alış bedeli|Purchase price','—');
+ const costs=acqCostTotal(a),total=a.price+costs,equity=a.loan!=null?total-a.loan:null,base=cgtBase(p),res=residentFrom();
+ const audAt=a.rates?valueConvert({amount:total,rates:a.rates},cur,'AUD'):null,latestAud=latest?valueConvert(latest,cur,'AUD'):null;
+ return ms('Alış bedeli|Purchase price',fmtMoney(a.price,cur)+' · '+fmtDate(a.date))
+  +(costs?ms('Alış masrafları|Purchase costs',fmtMoney(costs,cur)):'')
+  +ms('Toplam yatırım|Total investment',fmtMoney(total,cur)+(audAt!=null&&cur!=='AUD'?' · '+fmtMoney(audAt,'AUD'):''))
+  +(equity!=null?ms('Kendi cebimizden (kredi hariç)|Own funds (excl. loan)',fmtMoney(equity,cur)):'')
+  +(latest?ms('Değer artışı (yerel)|Value change (local)',fmtMoney(latest.amount-total,cur)+' · '+fmtNum((latest.amount/total-1)*100)+'%'):'')
+  +(latest&&audAt!=null&&latestAud!=null&&cur!=='AUD'?ms('Değer artışı (AUD)|Value change (AUD)',fmtMoney(latestAud-audAt,'AUD')+' · '+fmtNum((latestAud/audAt-1)*100)+'%'):'')
+  +(base?(base.missing?`<div class="alert small">${L(`CGT için ${fmtDate(res)} (AU vergi mukimliği) tarihli piyasa değeri gerekli.`,`CGT needs a market value dated ${fmtDate(res)} (AU tax residency).`)} <button class="link" id="cgtAdd">${L('Değeri gir','Enter value')}</button></div>`
+   :ms(base.kind==='resident'?'CGT maliyet tabanı (mukimlik günü değeri)|CGT cost base (value at residency)':'CGT maliyet tabanı (alış + masraf)|CGT cost base (price + costs)',fmtMoney(base.amount,cur)+(base.aud!=null&&cur!=='AUD'?' · '+fmtMoney(base.aud,'AUD'):'')+' · '+fmtDate(base.date))):'')
+  +(!res?`<p class="small muted">${L('AU vergi mukimliği başlangıç tarihini Alış bilgileri ekranında gir; CGT tabanı ona göre hesaplanır.','Set your AU tax residency start date in Purchase details; CGT base depends on it.')}</p>`:'');
+}
 function purchaseForm(p){
- openModal('<h3>'+L('Alış bilgileri','Purchase details')+'</h3><div class="mlform"><div class="fields2">'+field('cost','Alış bedeli|Purchase price',p.cost)+field('bought','Alış tarihi|Purchase date',p.bought,'date')+'</div><div class="row formfoot">'+mb('exit','Vazgeç|Cancel')+mb('ok','Kaydet|Save','primary')+'</div></div>',()=>{
-  mc('exit',requestCloseModal);mc('ok',async()=>{const cost=mv('cost')?mn('cost'):null,bought=mv('bought');if(cost!==null&&(!Number.isFinite(cost)||cost<=0)||bought&&(!Mortgage.valid(bought)||bought>todayISO()))throw Error(L('Tutar ve tarihi kontrol edin.','Check amount and date.'));await save('props',{...propById(p.id),cost,bought});closeModal();render()});
+ const a=acqOf(p),cur=p.currency;
+ const rowsHTML=(kind,list)=>list.map(x=>acqRow(kind,x)).join('');
+ openModal(`<h3>${L('Alış bilgileri','Purchase details')} · ${esc(p.name)}</h3><div class="mlform">
+  <div class="fields2">${field('aPrice','Alış bedeli ('+cur+')|Purchase price ('+cur+')',a.price??'')+field('aDate','Alış tarihi|Purchase date',a.date,'date')}${field('aLoan','Kredi tutarı|Loan amount',a.loan??'')}</div>
+  <section class="formgroup"><h4>${L('Peşinat / deposit ödemeleri','Deposit payments')}</h4><div id="acq_deposits">${rowsHTML('deposits',a.deposits)}</div><button type="button" class="btn small" data-addrow="deposits">+ ${L('Ödeme','Payment')}</button></section>
+  <section class="formgroup"><h4>${L('Döviz bozdurma','Currency conversions')}</h4><div id="acq_fx">${rowsHTML('fx',a.fx)}</div><button type="button" class="btn small" data-addrow="fx">+ ${L('Bozdurma','Conversion')}</button></section>
+  <section class="formgroup"><h4>${L('Alış masrafları','Purchase costs')}</h4><p class="small muted">${L('Tapu harcı, noter/avukat, emlakçı, diğer…','Stamp duty, conveyancing, agent, other…')}</p><div id="acq_costs">${rowsHTML('costs',a.costs)}</div><button type="button" class="btn small" data-addrow="costs">+ ${L('Masraf','Cost')}</button></section>
+  ${field('aNote','Not|Note',a.note,'text')}
+  <section class="formgroup"><h4>${L('AU vergi mukimliği','AU tax residency')}</h4>${field('aRes','Mukimlik başlangıcı (tüm mülkler için)|Residency start (all properties)',residentFrom(),'date')}<p class="small muted">${L('Bu tarihten önce alınan mülklerde CGT maliyet tabanı, bu günkü piyasa değeridir (yol gösterici; muhasebecine teyit ettir). Tarih bu cihazda saklanır.','For properties bought before this date the CGT cost base is the market value on this date (guidance; confirm with your accountant). Stored on this device.')}</p></section>
+  <div id="acq_sum" class="mlpreview"></div>
+  <div class="row formfoot">${mb('exit','Vazgeç|Cancel')+mb('ok','Kaydet|Save','primary')}</div></div>`,root=>{
+  const read=()=>{
+   const n=v=>{v=String(v??'').trim();return v===''?null:parseAmount(v)};
+   const grab=kind=>$$(`#acq_${kind} .acq-row`,root).map(r=>{const o={id:r.dataset.id||uid()};$$('[data-f]',r).forEach(i=>{o[i.dataset.f]=i.type==='date'||i.dataset.f==='note'||i.dataset.f==='label'||i.dataset.f==='from'?i.value.trim():n(i.value)});return o}).filter(o=>Object.entries(o).some(([k,v])=>k!=='id'&&k!=='from'&&v!==null&&v!==''));
+   return {price:n(mv('aPrice')),date:mv('aDate'),loan:n(mv('aLoan')),deposits:grab('deposits'),fx:grab('fx'),costs:grab('costs'),note:mv('aNote').trim()};
+  };
+  const sum=()=>{try{const x=read();const costs=x.costs.reduce((s,c)=>s+(c.amount||0),0),dep=x.deposits.reduce((s,d)=>s+(d.amount||0),0);
+   $('#acq_sum',root).innerHTML=(x.price?ms('Toplam yatırım|Total investment',fmtMoney(x.price+costs,cur)):'')+(x.price&&x.loan!=null?ms('Kendi cebimizden|Own funds',fmtMoney(x.price+costs-x.loan,cur)):'')+(dep?ms('Girilen peşinat toplamı|Deposits entered',fmtMoney(dep,cur)):'')+x.fx.filter(f=>f.amount&&f.rate).map(f=>ms(esc(f.from||'')+' '+fmtNum(f.amount)+' × '+f.rate,fmtMoney(f.amount*f.rate,cur))).join('')}catch{}};
+  $$('[data-addrow]',root).forEach(b=>b.onclick=()=>{$('#acq_'+b.dataset.addrow,root).insertAdjacentHTML('beforeend',acqRow(b.dataset.addrow,{}));bindRows();sum()});
+  function bindRows(){$$('[data-delrow]',root).forEach(b=>b.onclick=()=>{b.closest('.acq-row').remove();sum()})}
+  bindRows();root.addEventListener('input',sum);sum();
+  mc('exit',requestCloseModal);
+  mc('ok',async()=>{
+   const x=read(),bad=m=>{throw Error(m)};
+   if(x.price!==null&&!(x.price>0))bad(L('Alış bedeli pozitif olmalı.','Price must be positive.'));
+   if(x.date&&(!Mortgage.valid(x.date)||x.date>todayISO()))bad(L('Alış tarihini kontrol et.','Check purchase date.'));
+   if(x.loan!==null&&!(x.loan>=0))bad(L('Kredi tutarını kontrol et.','Check loan amount.'));
+   for(const d of x.deposits)if(!(d.amount>0)||d.date&&!Mortgage.valid(d.date))bad(L('Peşinat satırlarında tarih/tutar kontrol et.','Check deposit rows.'));
+   for(const f of x.fx)if(!(f.amount>0)||!(f.rate>0)||f.date&&!Mortgage.valid(f.date))bad(L('Bozdurma satırlarında tutar ve kuru kontrol et.','Check conversion rows (amount and rate).'));
+   for(const c of x.costs)if(!(c.amount>=0)||!c.label)bad(L('Masraf satırlarında ad ve tutar gerekli.','Cost rows need a label and amount.'));
+   const res=mv('aRes');if(res&&!Mortgage.valid(res))bad(L('Mukimlik tarihini kontrol et.','Check residency date.'));store('auResidentFrom',res||null);
+   const old=acqOf(p);let fx=old.date===x.date&&old.rates?{rates:old.rates,rateDate:old.rateDate}:x.date?await valueFX(x.date):{};
+   await save('props',{...propById(p.id),cost:x.price,bought:x.date,acq:{...x,rates:fx.rates||null,rateDate:fx.rateDate||''}});closeModal();render();
+  });
  });
 }
+function acqRow(kind,x){
+ const inp=(f,ph,type='text',w='')=>`<input class="inp" data-f="${f}" type="${type}" ${type==='text'&&f!=='note'&&f!=='label'&&f!=='from'?'inputmode="decimal"':''} placeholder="${esc(ph)}" value="${esc(x[f]??'')}" ${w}>`;
+ const cols=kind==='deposits'?[inp('date','','date'),inp('amount',L('Tutar','Amount')),inp('note',L('Not','Note'))]
+  :kind==='fx'?[inp('date','','date'),inp('from',L('Döviz (USD…)','Currency (USD…)')),inp('amount',L('Tutar','Amount')),inp('rate',L('Kur','Rate')),inp('note',L('Not','Note'))]
+  :[inp('label',L('Masraf (tapu harcı…)','Cost (stamp duty…)')),inp('amount',L('Tutar','Amount'))];
+ return `<div class="acq-row acq-${kind}" data-id="${esc(x.id||'')}">${cols.join('')}<button type="button" class="btn small" data-delrow aria-label="${esc(L('Satırı sil','Remove row'))}">×</button></div>`;
+}
+
 function valueForm(p,old){
  openModal('<h3>'+L(old?'Değerlemeyi düzenle':'Yeni değerleme',old?'Edit valuation':'New valuation')+'</h3><div class="mlform"><div class="fields2">'+field('vdate','Değerleme tarihi|Valuation date',old?.date||todayISO(),'date')+field('vamount','Piyasa değeri|Market value',old?.amount??'')+'</div>'+field('vnote','Kaynak / not|Source / note',old?.note||'','text')+'<p class="small muted">'+L('Tarihsel kur saklanır; kur alınamazsa daha sonra tamamlayabilirsiniz.','Historical exchange rates are saved; missing rates can be filled later.')+'</p><div class="row formfoot">'+(old?mb('vdelete','Sil|Delete','danger'):'')+mb('exit','Vazgeç|Cancel')+mb('ok','Kaydet|Save','primary')+'</div></div>',()=>{
   mc('exit',requestCloseModal);
@@ -277,7 +340,7 @@ function loanChanges(l){
 }
 function loanChangeSummary(p,l){
  const {future,currentRate,currentPayment}=loanChanges(l),z=plans.get(l.id),upcoming=z?.rows.find(x=>(x.scheduled||x.date)>=todayISO());
- return '<div class="loan-change-summary">'+ms('Güncel faiz|Current rate',(currentRate?.value??l.rate)+'%'+(currentRate?' · '+fmtDate(currentRate.date):''))+ms('Güncel taksit|Current payment',fmtMoney(currentPayment?.value??(l.bank||upcoming?.expected||z?.suggested||0),p.currency))+(l.fixedUntil?ms('Sabit faiz bitişi|Fixed rate ends',fmtDate(l.fixedUntil)):'')+(future.length?'<h4>'+L('Yaklaşan değişiklikler','Upcoming changes')+'</h4>'+future.map(e=>ms((e.kind==='rate'?L('Faiz','Rate'):L('Taksit','Payment'))+' · '+fmtDate(e.date),e.kind==='rate'?e.value+'%':fmtMoney(e.value,p.currency))).join(''):'')+'</div>'
+ return '<div class="loan-change-summary">'+ms(l.model==='annuity'?'Aylık oran|Monthly rate':'Güncel faiz|Current rate','%'+(+(l.model==='annuity'?(l.statedRate??l.rate):(currentRate?.value??l.rate))).toLocaleString(I18N.locale(),{maximumFractionDigits:4})+(currentRate?' · '+fmtDate(currentRate.date):''))+ms('Güncel taksit|Current payment',fmtMoney(currentPayment?.value??(l.bank||upcoming?.expected||z?.suggested||0),p.currency))+(l.fixedUntil?ms('Sabit faiz bitişi|Fixed rate ends',fmtDate(l.fixedUntil)):'')+(future.length?'<h4>'+L('Yaklaşan değişiklikler','Upcoming changes')+'</h4>'+future.map(e=>ms((e.kind==='rate'?L('Faiz','Rate'):L('Taksit','Payment'))+' · '+fmtDate(e.date),e.kind==='rate'?e.value+'%':fmtMoney(e.value,p.currency))).join(''):'')+'</div>'
 }
 
 
@@ -285,6 +348,7 @@ function loanChangeSummary(p,l){
 function validatePropertyHistory(p,bad){
  const validId=x=>typeof x==='string'&&/^[\w-]{1,128}$/.test(x),finite=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0,txt=x=>typeof x==='string'&&x.length<10000,arr=(x,n)=>Array.isArray(x)&&x.length<=n;
  if(p.taxShare!=null&&(!finite(p.taxShare)||p.taxShare>100))bad();
+ if(p.acq!==undefined&&p.acq!==null){const q=p.acq;if(typeof q!=='object'||['deposits','fx','costs'].some(k=>q[k]!==undefined&&(!arr(q[k],200)||q[k].some(x=>!x||typeof x!=='object'||x.amount!=null&&!finite(x.amount))))||q.price!=null&&!finite(q.price)||q.loan!=null&&!finite(q.loan)||q.date&&!Mortgage.valid(q.date))bad();}
  if(p.valuations!==undefined&&(!arr(p.valuations,2000)||p.valuations.some(v=>!v||v.id!=null&&(!Mortgage.valid(v.date)||!finite(v.amount)||!validId(v.id))||v.id==null&&(!finite(v.amount)||typeof v.date!=='string')||v.rates&&(!finite(v.rates.TRY)||!finite(v.rates.USD)||!v.rates.TRY||!v.rates.USD))))bad();
  if(p.ownership!==undefined&&(!arr(p.ownership,2000)||p.ownership.some(x=>!x||!Mortgage.valid(x.date)||!finite(x.o1??Object.values(x).filter(v=>typeof v==='number')[0])||!finite(x.o2??Object.values(x).filter(v=>typeof v==='number')[1])||(x.o1??0)+(x.o2??0)>100.000001)||new Set(p.ownership.map(x=>x.date)).size!==p.ownership.length))bad();
  if(p.tenants!==undefined&&(!arr(p.tenants,2000)||p.tenants.some(t=>!t||!validId(t.id)||!txt(t.name)||!arr(t.fields||[],250)||(t.fields||[]).some(f=>!f||!txt(f.name)||!txt(f.value))||!arr(t.deposits||[],2000)||(t.deposits||[]).some(x=>!x||!validId(x.id)||!Mortgage.valid(x.date)||!finite(x.amount)||!['received','returned','retained'].includes(x.kind)))||new Set(p.tenants.map(t=>t.id)).size!==p.tenants.length))bad();

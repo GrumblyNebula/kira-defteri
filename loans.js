@@ -32,13 +32,13 @@ function loanView(){
  const loans=D.loans.filter(l=>l.propertyId===p.id),money=n=>fmtMoney(n,p.currency);
  $('#view').innerHTML=`<div class="spread">${mb('back','‹ '+esc(p.name))}<h2>Mortgage</h2></div>`+loans.map(l=>{
   const z=plans.get(l.id);if(z.error)return '<section class="card"><h3>'+esc(l.name)+'</h3><p class="late">'+esc(z.error)+'</p><div class="row">'+mb('edit'+l.id,'Düzenle|Edit')+mb('event'+l.id,'Hareketler|Events')+'</div></section>';const rows=z.rows,a=paid(l),sum=k=>money(a.reduce((s,t)=>s+t[k],0)),next=rows.find(x=>!x.actual&&x.date>=l.track&&x.amount),last=rows.filter(x=>x.actual).at(-1),pct=Math.round(100*a.length/l.n);
-  return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed?mt('Arşiv|Archived'):l.kind==='Fixed'?mt('Sabit|Fixed'):mt('Değişken|Variable')} · ${loanChanges(l).currentRate?.value??l.rate}%</span></div>
-   <small>${mt('Güncel tahmini borç|Estimated current debt')}</small><h2>${money(z.snapshot?.balance??last?.balance??l.balance)}</h2>
+  return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed?mt('Arşiv|Archived'):loanModel(l)==='annuity'?mt('Sabit taksitli|Fixed instalment')+' · %'+(+(l.statedRate??l.rate)).toLocaleString(I18N.locale(),{maximumFractionDigits:4})+mt(' aylık| monthly'):mt('Değişken|Variable')+' · %'+(loanChanges(l).currentRate?.value??l.rate)}</span></div>
+   <small>${mt(loanModel(l)==='annuity'?'Kalan anapara|Remaining principal':'Güncel tahmini borç|Estimated current debt')}</small><h2>${money(loanModel(l)==='annuity'?(rows.filter(x=>x.date<=todayISO()).at(-1)?.contract??l.balance):(z.snapshot?.balance??last?.balance??l.balance))}</h2>
    <progress value="${pct}" max="100"></progress><div class="spread">${a.length} / ${l.n} ${mt('onaylandı|confirmed')}<span>${pct}%</span></div></div>
    ${loanChangeSummary(p,l)}${!l.closed&&next?ms('Sıradaki açık taksit|Next open payment',`${fmtDate(next.scheduled||next.date)} · ${money(next.amount)}`):''}
-   ${ms('Kayıtlı faiz payı|Recorded interest portion',sum('interest'))+ms('Ödenen anapara|Principal paid',sum('principal'))+ms('Toplam ödeme|Payments',sum('amount'))+ms('Son vade|Last due',fmtDate(rows.at(-1)?.date||l.first))+ms('Tahmini kalan borç · plan sonu|Projected residual',money(z.remaining))+ms('Offset tasarrufu · tahmin|Estimated offset savings',money(z.saved))}
+   ${loanModel(l)==='annuity'?ms('Kalan taksit toplamı|Remaining instalments total',money(rows.filter(x=>x.date>todayISO()).reduce((s,x)=>s+x.amount,0)))+ms('Ödenen / kalan taksit|Paid / remaining',rows.filter(x=>x.date<=todayISO()).length+' / '+rows.filter(x=>x.date>todayISO()).length):''}${ms('Kayıtlı faiz payı|Recorded interest portion',sum('interest'))+ms('Ödenen anapara|Principal paid',sum('principal'))+ms('Toplam ödeme|Payments',sum('amount'))+ms('Son vade|Last due',fmtDate(rows.at(-1)?.date||l.first))+ms('Tahmini kalan borç · plan sonu|Projected residual',money(z.remaining))+ms('Offset tasarrufu · tahmin|Estimated offset savings',money(z.saved))}
    ${ms('Bugüne kadar tahmini kesilen faiz|Estimated interest charged to date',money(z.snapshot?.interest||0))}${l.method==='daily'?ms('Faiz kesintisi · doğrulanmış|Verified interest postings',money(z.postings.filter(x=>x.verified&&x.date<=todayISO()).reduce((n,x)=>n+x.amount,0))):''}${D.tx.some(t=>t.loanId===l.id&&t.pending&&t.possibleDuplicate)?'<p class="late small">'+mt('Mevcut giderle eşleşebilecek taksit var. Ödeme planında kontrol edin.|Possible duplicate expense; reconcile in schedule.')+'</p>':''}${loanAnalytics(l,p,z)}
-   <div class="row">${mb('plan'+l.id,'Ödeme planı|Schedule','primary')+mb('event'+l.id,'Faiz, offset ve hareketler|Rates, offset & events')+mb('edit'+l.id,'Düzenle|Edit')+mb('sim'+l.id,'Simülasyon|Simulate')+mb('bulk'+l.id,'Geçmişi onayla|Confirm history')}</div></section>`;
+   <div class="row">${mb('plan'+l.id,'Ödeme planı|Schedule','primary')+mb('event'+l.id,loanModel(l)==='variable'?'Faiz, offset ve hareketler|Rates, offset & events':'Ek ödeme ve kontrol|Extra & checks')+mb('edit'+l.id,'Düzenle|Edit')+mb('sim'+l.id,'Simülasyon|Simulate')+mb('bulk'+l.id,'Geçmişi onayla|Confirm history')}</div></section>`;
  }).join('')+`<div class="card">${mb('add','+ Mortgage','primary')}<p class="small muted">${mt('Karma kredi için iki ayrı bölüm ekleyin. Ödenen tutarlar yalnızca onaylı kayıtları içerir.|Use two loans for split rates. Paid totals only include confirmed entries.')}</p></div>`;
  mc('back',()=>{S.view='kayit';render()});mc('add',()=>loanEdit(p));
  for(const l of loans){if(ml('plan'+l.id))mc('plan'+l.id,()=>loanSchedule(p,l));mc('event'+l.id,()=>loanEvents(p,l));mc('edit'+l.id,()=>loanEdit(p,l));if(ml('sim'+l.id))mc('sim'+l.id,()=>loanSim(p,l));if(ml('bulk'+l.id))mc('bulk'+l.id,()=>loanBulk(p,l))}
@@ -46,91 +46,148 @@ function loanView(){
 
 
 
+// ---- Sade kredi formu (v0.12): iki tür — sabit taksitli (annuity) ve değişken faizli ----
+const monthsBetween=(a,b)=>(+b.slice(0,4)-+a.slice(0,4))*12+(+b.slice(5,7)-+a.slice(5,7));
+/** Bankanın taksitinden gerçek aylık oranı bul: taksit × anüite = anapara × (1+r)^ödemesizAy */
+function solveAnnuityRate(balance,n,bank,d){
+ const g=r=>bank*(r?-Math.expm1(-n*Math.log1p(r))/r:n)-balance*Math.pow(1+r,d);
+ if(!(g(0)>=0))return null;let lo=0,hi=.25;if(g(hi)>0)return null;
+ for(let i=0;i<200;i++){const m=(lo+hi)/2;g(m)>0?lo=m:hi=m}return (lo+hi)/2;
+}
+/** Değişken kredide taksitle kaç ödemede biter (tahmin) */
+function periodsFor(balance,annual,payment,freq){
+ const days={weekly:7,fortnight:14}[freq],r=annual/100*(days?days/365:1/12);
+ if(!(payment>0))return null;if(!r)return Math.ceil(balance/payment);
+ if(payment<=balance*r)return null;return Math.min(4000,Math.ceil(-Math.log(1-balance*r/payment)/Math.log1p(r)));
+}
+/** Güncel borç: sabit taksitlide sözleşme anaparası, değişkende tahmini bakiye */
+function loanDebt(l){const z=plans.get(l.id);if(l.model==='annuity'&&z?.rows&&!z.error){const r=z.rows.filter(x=>x.date<=todayISO()).at(-1);return r?r.contract:l.balance}const a=paid(l).sort((x,y)=>x.due.localeCompare(y.due));return z?.snapshot?.balance??a.at(-1)?.closing??l.balance}
+function loanModel(l){return l.model||(l.method==='daily'?'variable':'annuity')}
 function loanEdit(p,old){
- const au=p.currency==='AUD',start=todayISO(),money=n=>fmtMoney(n,p.currency);
- const l={repayMode:'direct',business:'none',monthlyBank:0,...(old||{id:uid(),propertyId:p.id,name:'Mortgage',start,first:au?M.shift(start,14):M.month(start,1),method:au?'daily':'monthly',kind:au?'Variable':'Fixed',freq:au?'fortnight':'monthly',n:au?780:120,delay:3,repeat:0,post:1,interval:14,other:15,track:start,notify:true,events:[],skip:0,grace:'compound',io:0,extra:0,offset:0,bank:0,before:0,opening:0,repayMode:au?'half':'direct',business:au?'sa':'none'})};
- const lock=old&&paid(l).length;
- const fields={
-  name:['Banka / kredi|Bank / loan','text'],balance:['İlk anapara|Original principal'],kind:['Faiz türü|Rate type',{Fixed:'Sabit|Fixed',Variable:'Değişken|Variable'}],
-  method:['Faiz dönemi|Interest basis',{monthly:'Aylık oran|Monthly rate',daily:'Yıllık · günlük /365|Annual · daily /365'}],rate:['Uygulanan faiz (%)|Applied rate (%)'],
-  start:['Kredi başlangıcı|Loan start','date'],first:['İlk taksit tarihi|First payment date','date'],
-  freq:['Ödeme sıklığı|Frequency',{monthly:'Aylık|Monthly',fortnight:'14 günde bir|Fortnightly',weekly:'Haftalık|Weekly',twice:'Ayda iki|Twice monthly',quarterly:'Üç aylık|Quarterly',yearly:'Yıllık|Yearly',custom:'Özel|Custom'}],
-  n:['Ödemeli taksit sayısı|Payment count'],interval:['Ara (gün)|Interval (days)'],other:['İkinci gün (1–28)|Other day (1–28)'],post:['Faiz kesim günü (aylık)|Monthly interest posting day'],offset:['Başlangıç offset|Initial offset'],
-  skip:['Ek erteleme ayı|Extra grace months'],grace:['Erteleme faizi|Grace interest',{compound:'Bileşik|Compound',simple:'Basit|Simple',free:'Faizsiz|None',manual:'Özel bakiye|Custom balance'}],opening:['Erteleme sonrası borç|After grace balance'],
-  io:['İlk kaç taksit sadece faiz?|Interest-only payments'],bank:['Gerçek banka taksiti|Actual bank payment'],extra:['Her taksite ek|Extra per payment'],track:['Gider takibi başlangıcı|Track expenses from','date'],
-  repayMode:['Fortnightly hesabı|Fortnightly method',{direct:'14 günlük amortisman|14-day amortization',half:'Aylık taksit ÷ 2|Monthly payment ÷ 2',annualized:'Aylık × 12 ÷ 26|Monthly × 12 ÷ 26'}],
-  monthlyBank:['Sözleşmedeki aylık taksit|Contract monthly payment'],
-  business:['İş günü kuralı|Business day rule',{none:'Takvim günü|Calendar days',weekend:'Hafta sonu → sonraki iş günü|Weekends → next business day',sa:'SA tatilleri ve hafta sonu|SA holidays and weekends'}],
-  before:['Önceden (gün)|Days before'],delay:['Vade sonrası (gün)|Days after due'],repeat:['Tekrar (gün)|Repeat interval']
+ const money=n=>fmtMoney(n,p.currency),au=p.currency==='AUD';
+ let model=old?loanModel(old):au?'variable':'annuity';
+ const o=old||{};
+ const guessStart=o.loanStart||(o.start&&o.first&&o.start<M.month(o.first,-1)?o.start:'');
+ const vals={
+  name:o.name||'',
+  a_balance:model==='annuity'?(o.balance??''):'',a_start:guessStart,a_first:model==='annuity'?(o.first||''):'',a_n:model==='annuity'?(o.n??''):'',a_bank:model==='annuity'?(o.bank||''):'',a_rate:model==='annuity'?(o.statedRate??o.rate??''):'',
+  a_business:model==='annuity'&&['tr','weekend','none'].includes(o.business)?o.business:'tr',
+  v_balance:model==='variable'?(o.balance??''):'',v_asof:model==='variable'?(o.start||todayISO()):todayISO(),v_rate:model==='variable'?(o.rate??''):'',v_bank:model==='variable'?(o.bank||''):'',
+  v_freq:model==='variable'&&['fortnight','weekly','monthly'].includes(o.freq)?o.freq:'fortnight',v_first:model==='variable'?(o.first||''):'',v_post:o.post||26,v_offset:model==='variable'?(o.offset||''):'',
+  v_business:model==='variable'&&['sa','weekend','none'].includes(o.business)?o.business:'sa',v_maturity:o.maturity||'',
+  track:o.track||(old?'':todayISO().slice(0,8)+'01'),delay:o.delay??3
  };
- const group=(keys)=>`<div class="fields2">${keys.map(k=>field(k,fields[k][0],l[k],fields[k][1])).join('')}</div>`;
- openModal(`<div class="spread"><h3>Mortgage · ${esc(p.name)}</h3><span class="tag">${esc(p.currency)}</span></div><div class="mlform">
- <section class="formgroup"><h4>${mt('Kredi bilgileri|Loan details')}</h4>${group(['name','balance','kind','method','rate','start','first','freq'])}
- <div class="fields2">${field('termYears','Toplam vade (yıl)|Total term (years)',l.termMonths?l.termMonths/12:old?'':au?30:'')} ${field('n',fields.n[0],l.n)} </div>
- <div class="row">${mb('calcN','Vadeden taksit sayısı hesapla|Calculate count from term')}</div></section>
- <section class="formgroup"><h4>${mt('Ödeme planı|Repayment plan')}</h4>${group(['repayMode','monthlyBank','bank','offset','post','skip','grace','opening','track'])}
- <p class="muted small">${mt('Banka taksiti boşsa öneri kullanılır. 12 ay sonra ilk taksit için 11 ek erteleme ayı + 1 normal dönem. Offset taksiti azaltmaz, faizi azaltır.|Leave bank payment blank to use estimate. First payment after 12 months = 11 extra grace months + one regular cycle. Offset reduces interest only.')}</p></section>
- <details class="formgroup" ${l.method==='daily'?'open':''}><summary>${mt('Gelişmiş kredi ayarları|Advanced loan settings')}</summary>${group(['business','io','extra','interval','other'])}
- <div class="fields2">${field('refRate','Referans yıllık faiz (%)|Reference annual rate (%)',l.refRate??'')+field('discount','Faiz indirimi (puan)|Rate discount (points)',l.discount??'')+field('packageFee','Yıllık paket ücreti|Annual package fee',l.packageFee??'')+field('feeFirst','Sonraki paket ücreti tarihi|Next package fee date',l.feeFirst||'','date')}</div>
- <label class="fld" id="ml_holidayfield"><span>${mt('Ek tatiller (YYYY-AA-GG, boşlukla)|Additional holidays (YYYY-MM-DD, space separated)')}</span><textarea class="inp" id="ml_holidays" rows="2">${esc((l.holidays||[]).join(' '))}</textarea></label>
- <p class="small muted">${mt('SA seçeneği normal tam gün tatilleri hesaplar. Tek seferlik banka tatillerini burada ekleyin. Paket ücreti bilgi ve hatırlatma içindir; banka kesintisini Hareketler ekranında girin.|SA option models regular full-day holidays. Add one-off bank holidays here. Package fee is for information and reminders; enter posted fees under Events.')}</p></details>
- <section class="formgroup"><h4>${mt('Faiz ve taksit değişiklikleri|Rate & payment changes')}</h4>${old?loanChangeSummary(p,l):''}<div class="fields2">${field('futureRateDate','Yeni faiz tarihi|Rate effective date','','date')+field('futureRate','Yeni faiz (%)|New rate (%)','')+field('futureBankDate','Yeni taksit tarihi|Payment effective date','','date')+field('futureBank','Yeni taksit tutarı|New payment amount','')+field('fixedUntil','Sabit faiz bitiş tarihi|Fixed rate end',l.fixedUntil||'','date')}</div><p class="small muted">${mt('Faiz ve taksit tarihleri bağımsızdır. Bankanın bildirdiği yeni taksiti ayrı girin. Offset geçmişi isteğe bağlıdır.|Rate and payment dates are independent. Enter the bank’s new payment separately. Offset history is optional.')}</p></section>
- <details class="formgroup"><summary>${mt('Hatırlatmalar|Reminders')}</summary>
- <label class="mlcheck"><input id="ml_notify" type="checkbox" ${l.notify?'checked':''}> ${mt('Ödenmediyse hatırlat|Remind if unpaid')}</label>${group(['before','delay','repeat'])}<p class="muted small">${mt('Önceden 0 = kapalı. Vade sonrası 3 = 17’sindeki ödeme onaylanmadıysa 20’sinde uyarı. Tekrar 0 = bir defa.|Before 0 = off. After 3 = due on 17th, notify on 20th. Repeat 0 = once.')}</p></details>
- ${old?`<label class="mlcheck"><input id="ml_closed" type="checkbox" ${l.closed?'checked':''}> ${mt('Krediyi arşivle (gelecek planı durdur)|Archive loan (stop future plan)')}</label>`:''}
- <div id="ml_preview" class="mlpreview" aria-live="polite"></div><div class="row formfoot">${mb('cancel','Vazgeç|Cancel')+mb('save','Kaydet|Save','primary')}</div></div>`,root=>{
-  if(lock)for(const k in fields)if(!['name','track','before','delay','repeat','repayMode','monthlyBank','business'].includes(k))ml(k).disabled=true;
-  if(lock){for(const k of ['termYears','calcN','holidays'])ml(k).disabled=true}
-  const read=()=>{
-   const a={...l,closed:!!ml('closed')?.checked,notify:ml('notify').checked};
-   for(const k in fields)a[k]=fields[k][1]?mv(k):mn(k);
-   if(!mv('balance'))throw Object.assign(Error(mt('İlk anapara gerekli|Opening principal required')),{field:'balance'});
-   if(!mv('rate'))throw Object.assign(Error(mt('Faizi girin (0 olabilir)|Enter a rate (0 is valid)')),{field:'rate'});
-   if(a.method==='daily'){a.skip=0;a.grace='free'}
-   else {a.business='none';a.repayMode='direct'}
-   if(a.freq!=='fortnight')a.repayMode='direct';
-   const years=mn('termYears');if(years){a.termMonths=Math.round(years*12)}else delete a.termMonths;
-   for(const k of ['refRate','discount','packageFee']){if(mv(k)){a[k]=mn(k);if(!Number.isFinite(a[k])||a[k]<0)throw Object.assign(Error(mt('Değeri kontrol edin|Check value')),{field:k})}else delete a[k]}
-   a.feeFirst=mv('feeFirst');if(a.feeFirst&&!M.valid(a.feeFirst))throw Object.assign(Error(mt('Ücret tarihi geçersiz|Invalid fee date')),{field:'feeFirst'});
-   a.holidays=mv('holidays').trim().split(/[\s,;]+/).filter(Boolean);
-   a.fixedUntil=mv('fixedUntil');if(a.fixedUntil&&(!M.valid(a.fixedUntil)||a.fixedUntil<a.start))throw Error(mt('Sabit faiz bitiş tarihi geçersiz|Invalid fixed rate end'));
-   a.events=[...l.events];for(const [kind,dk,vk] of [['rate','futureRateDate','futureRate'],['bank','futureBankDate','futureBank']]){if(kind==='rate'&&a.kind!=='Variable')continue;const date=mv(dk),value=mv(vk);if(!date&&!value)continue;if(!M.valid(date)||date<todayISO()||date<a.start||value===''||!Number.isFinite(+value)||+value<0||kind==='bank'&&!(+value>0)||kind==='rate'&&+value>100)throw Error(mt('Yeni faiz/taksit tarihi ve tutarını kontrol edin.|Check scheduled rate/payment date and amount.'));const prior=a.events.find(e=>e.kind===kind&&e.date===date);a.events=a.events.filter(e=>!(e.kind===kind&&e.date===date));a.events.push({id:prior?.id||'scheduled-'+kind+'-'+date,kind,date,value:+value});}a.events.sort((a,b)=>a.date.localeCompare(b.date));
-   return a;
-  };
-  let manualCount=!!old;
-  function preview(e){
-   if(e?.target===ml('n'))manualCount=true;
-   if(e?.target===ml('termYears'))manualCount=false;
-   const monthly=mv('method')==='monthly';
-   if(monthly&&e?.target===ml('method'))ml('freq').value='monthly';
-   if(!lock&&[ml('start'),ml('first')].includes(e?.target)&&monthly){
-    const a=new Date(mv('start')),b=new Date(mv('first'));ml('skip').value=Math.max(0,12*(b.getUTCFullYear()-a.getUTCFullYear())+b.getUTCMonth()-a.getUTCMonth()-1);
+ const F=(k,label,type='number')=>field(k,label,vals[k],type);
+ openModal(`<div class="spread"><h3>${mt(old?'Krediyi düzenle|Edit loan':'Yeni kredi|New loan')} · ${esc(p.name)}</h3><span class="tag">${esc(p.currency)}</span></div><div class="mlform">
+  <div class="seg" id="ml_model"><button type="button" data-model="annuity">${mt('Sabit taksitli|Fixed instalment')}</button><button type="button" data-model="variable">${mt('Değişken faizli|Variable rate')}</button></div>
+  <p class="small muted" id="ml_modelhint"></p>
+  ${F('name','Banka / kredi adı|Bank / loan name','text')}
+  <section class="formgroup" data-show="annuity"><div class="fields2">
+   ${F('a_balance','Anapara (çekilen kredi)|Principal borrowed')+F('a_bank','Taksit tutarı (bankadaki)|Instalment (from bank)')}
+   ${F('a_first','İlk taksit tarihi|First instalment date','date')+F('a_n','Taksit sayısı|Number of instalments')}
+   ${F('a_rate','Aylık faiz / kâr oranı (%)|Monthly rate (%)')+F('a_start','Kredi kullanım tarihi (ödemesiz dönem varsa)|Loan drawdown date (if grace period)','date')}
+  </div>${field('a_business','Taksit günü tatile denk gelirse|If due date is a holiday',vals.a_business,{tr:'Hafta sonu ve resmi tatilde sonraki iş günü|Next business day (weekends & TR holidays)',weekend:'Hafta sonunda sonraki iş günü|Next business day (weekends)',none:'Takvim günü|Calendar day'})}
+  <p class="small muted">${mt('Taksit tutarını bankadan aynen gir; uygulama gerçek oranı ve ödemesiz dönemin faizini bundan hesaplar. Oran sadece taksit boşsa kullanılır.|Enter the instalment exactly as the bank shows; the app derives the exact rate and grace-period interest. The rate is only used if the instalment is blank.')}</p></section>
+  <section class="formgroup" data-show="variable"><div class="fields2">
+   ${F('v_balance','Bakiye|Balance')+F('v_asof','Bakiye tarihi|Balance date','date')}
+   ${F('v_rate','Yıllık faiz (%)|Annual rate (%)')+F('v_bank','Taksit tutarı|Repayment')}
+   ${field('v_freq','Ödeme sıklığı|Frequency',vals.v_freq,{fortnight:'14 günde bir|Fortnightly',weekly:'Haftalık|Weekly',monthly:'Aylık|Monthly'})+F('v_first','Sonraki taksit tarihi|Next repayment date','date')}
+   ${F('v_post','Faiz kesim günü|Interest posting day')+F('v_offset','Offset bakiyesi (isteğe bağlı)|Offset balance (optional)')}
+  </div>${field('v_business','İş günü kuralı|Business day rule',vals.v_business,{sa:'SA tatilleri ve hafta sonu|SA holidays & weekends',weekend:'Hafta sonu|Weekends',none:'Takvim günü|Calendar days'})}
+  <p class="small muted">${mt('Bankadaki bugünkü (ya da bir tarihteki) bakiyeden başla; eski geçmişi girmen gerekmez. Geçmiş faiz için bankanın kestiği tutarlar esas alınır (Hareketler).|Start from the bank balance on a date; no need to enter old history. Past interest uses the amounts the bank posted (Events).')}</p></section>
+  <div class="fields2">${F('track','Takibe başlama tarihi (öncesi ödenmiş sayılır)|Track from (earlier assumed paid)','date')+F('delay','Onaylanmazsa kaç gün sonra hatırlat|Remind after (days)')}</div>
+  <label class="mlcheck"><input id="ml_notify" type="checkbox" ${o.notify!==false?'checked':''}> ${mt('Ödenmediyse hatırlat|Remind if unpaid')}</label>
+  ${old?`<label class="mlcheck"><input id="ml_closed" type="checkbox" ${o.closed?'checked':''}> ${mt('Krediyi arşivle (kapandı / refinanse)|Archive loan (closed / refinanced)')}</label>`:''}
+  <div id="ml_preview" class="mlpreview" aria-live="polite"></div>
+  <div class="row formfoot">${old?mb('del','Sil|Delete','danger'):''}${mb('cancel','Vazgeç|Cancel')+mb('save','Kaydet|Save','primary')}</div></div>`,root=>{
+  const num=k=>{const v=mv(k).trim();return v===''?null:parseAmount(v)};
+  function setModel(m){model=m;$$('#ml_model button',root).forEach(b=>b.classList.toggle('on',b.dataset.model===m));$$('[data-show]',root).forEach(s=>s.hidden=s.dataset.show!==m);
+   ml('modelhint').textContent=m==='annuity'?mt('Taksiti baştan belli krediler (TR konut kredisi, katılım finansmanı).|Loans with a fixed instalment schedule.'):mt('Faizi bakiyeye göre işleyen krediler (AU home loan, offset).|Interest on daily balance (AU home loans, offset).');preview()}
+  function build(){
+   const err=(k,tr,en)=>{const e=Error(mt(tr+'|'+en));e.field=k;throw e};
+   const name=mv('name').trim()||mt('Kredi|Loan');
+   const keep={id:o.id||uid(),propertyId:p.id,events:o.events||[],holidays:o.holidays||[],notify:ml('notify').checked,closed:!!ml('closed')?.checked,delay:Math.max(0,Math.round(num('delay')??3)),repeat:o.repeat||0,before:o.before||0,name};
+   if(model==='annuity'){
+    const balance=num('a_balance'),first=mv('a_first'),n=num('a_n'),bankIn=num('a_bank'),stated=num('a_rate'),start=mv('a_start');
+    if(!(balance>0))err('a_balance','Anapara gerekli','Principal required');
+    if(!M.valid(first))err('a_first','İlk taksit tarihi gerekli','First instalment date required');
+    if(!(Number.isInteger(n)&&n>0&&n<=600))err('a_n','Taksit sayısı 1–600 olmalı','Instalments 1–600');
+    if(start&&(!M.valid(start)||start>first))err('a_start','Kredi kullanım tarihi ilk taksitten önce olmalı','Drawdown must precede first instalment');
+    const d=start?Math.max(0,monthsBetween(start,first)-1):0;
+    let r,bank=bankIn;
+    if(bank>0){r=solveAnnuityRate(balance,n,bank,d);if(r===null)err('a_bank','Bu taksitle kredi kapanmıyor; tutarı ve taksit sayısını kontrol et','Instalment does not repay the loan; check amount and count')}
+    else{if(!(stated>=0))err('a_rate','Taksit ya da oran gerekli','Enter instalment or rate');r=stated/100;const open=balance*Math.pow(1+r,d);bank=M.round(M.pmt(open,r,n))}
+    const opening=balance*Math.pow(1+r,d);
+    return {...keep,model:'annuity',kind:'Fixed',method:'monthly',freq:'monthly',balance,n,bank,rate:r*100,statedRate:stated??undefined,loanStart:start||'',start:M.month(first,-1),first,
+     grace:'manual',opening,skip:0,io:0,extra:0,offset:0,interval:14,other:15,post:1,repayMode:'direct',monthlyBank:0,business:mv('a_business'),track:mv('track')||first,graceMonths:d};
    }
-   for(const [k,show] of Object.entries({skip:monthly,grace:monthly,post:!monthly,business:!monthly,refRate:!monthly,discount:!monthly,interval:mv('freq')==='custom',other:mv('freq')==='twice',opening:monthly&&mv('grace')==='manual',repayMode:!monthly&&mv('freq')==='fortnight',monthlyBank:!monthly&&mv('freq')==='fortnight'&&mv('repayMode')!=='direct'}))ml(k).parentElement.hidden=!show;
-   ml('holidayfield').hidden=monthly||mv('business')==='none';ml('futureRate').parentElement.hidden=ml('futureRateDate').parentElement.hidden=mv('kind')!=='Variable';ml('fixedUntil').parentElement.hidden=mv('kind')!=='Fixed';
-   if(!lock&&!manualCount&&mv('termYears')&&[ml('termYears'),ml('freq'),ml('start'),ml('first'),ml('interval'),ml('other')].includes(e?.target)){try{const a=read();ml('n').value=M.count(a,a.termMonths)}catch{}}
+   const balance=num('v_balance'),asof=mv('v_asof'),rate=num('v_rate'),bank=num('v_bank'),freq=mv('v_freq'),first=mv('v_first'),post=Math.round(num('v_post')??26),offset=num('v_offset')||0;
+   if(!(balance>0))err('v_balance','Bakiye gerekli','Balance required');
+   if(!M.valid(asof))err('v_asof','Bakiye tarihi gerekli','Balance date required');
+   if(!(rate>=0&&rate<=50))err('v_rate','Yıllık faiz gerekli','Annual rate required');
+   if(!(bank>0))err('v_bank','Taksit tutarı gerekli','Repayment required');
+   if(!M.valid(first)||first<asof)err('v_first','Sonraki taksit, bakiye tarihinden sonra olmalı','Next repayment must be on/after the balance date');
+   if(!(post>=1&&post<=31))err('v_post','Faiz kesim günü 1–31','Posting day 1–31');
+   const n=periodsFor(Math.max(0,balance-offset),rate,bank,freq);
+   if(n===null)err('v_bank','Taksit, faizi karşılamıyor','Repayment does not cover interest');
+   return {...keep,model:'variable',kind:'Variable',method:'daily',freq,balance,rate,bank,start:asof,first,n:Math.min(4000,n+12),post,offset,grace:'free',skip:0,io:0,extra:0,opening:0,interval:14,other:15,repayMode:'direct',monthlyBank:0,business:mv('v_business'),track:mv('track')||first};
+  }
+  function preview(){
    $$('.mlform [aria-invalid]',root).forEach(i=>{i.removeAttribute('aria-invalid');i.parentElement.querySelector('.field-error')?.remove()});
    try{
-    const a=read(),z=M.plan(a,paid(l));
-    ml('preview').innerHTML=ms('Bağımsız hesaplanan taksit|Independently calculated payment',money(z.suggested))+(a.freq==='fortnight'&&a.repayMode!=='direct'?ms('Hesaplanan aylık sözleşme taksiti|Calculated monthly contract payment',money(z.monthlySuggested)):'')+(a.bank?ms('Banka − hesap|Bank − estimate',money(a.bank-z.suggested)):'')+ms('Sözleşme son taksit tarihi|Last scheduled payment',fmtDate(M.due(a,a.n-1)))+ms('Tahmini bitiş|Projected payoff date',fmtDate(z.rows.at(-1)?.scheduled||a.first))+ms('Plan sonu bakiye|Residual',money(z.remaining));
-    if(a.refRate!==undefined&&a.discount!==undefined&&Math.abs(a.refRate-a.discount-a.rate)>.005)ml('preview').innerHTML+='<p class="late small">'+mt('Referans faiz − indirim, uygulanan faizle uyuşmuyor.|Reference less discount differs from applied rate.')+'</p>';
-   }catch(err){
-    const field=err.field&&ml(err.field);
-    if(field&&!field.parentElement.hidden){field.setAttribute('aria-invalid','true');const note=document.createElement('small');note.className='field-error';note.textContent=err.message.split(' / ')[I18N.lang==='en'?1:0]||err.message;field.parentElement.append(note)}
-    ml('preview').textContent=err.message.split(' / ')[I18N.lang==='en'?1:0]||err.message;
+    const a=build();M.check(a);const z=M.plan(a,old?paid(o):[]);const today=todayISO();
+    const done=z.rows.filter(x=>x.date<=today),left=z.rows.filter(x=>x.date>today),next=left[0];
+    let h='';
+    if(a.model==='annuity'){
+     h+=(a.statedRate!=null&&num('a_bank')>0?ms('Hesaplanan oran|Derived rate','%'+a.rate.toLocaleString(I18N.locale(),{maximumFractionDigits:4})+' · '+mt('bankanın yazdığı|bank states')+' %'+(+a.statedRate).toLocaleString(I18N.locale(),{maximumFractionDigits:4})):ms('Aylık oran|Monthly rate','%'+a.rate.toLocaleString(I18N.locale(),{maximumFractionDigits:4})))
+      +(num('a_bank')>0?'':ms('Hesaplanan taksit|Calculated instalment',money(a.bank)))
+      +ms('Ödenen / kalan taksit|Paid / remaining',done.length+' / '+left.length)
+      +(next?ms('Sıradaki taksit|Next instalment',fmtDate(next.scheduled||next.date)+' · '+money(next.amount)):'')
+      +ms('Son taksit|Final instalment',fmtDate(z.rows.at(-1)?.scheduled||a.first))
+      +ms('Kalan anapara|Remaining principal',money(done.at(-1)?.contract??a.balance))
+      +ms('Kalan taksit toplamı|Remaining instalments total',money(left.reduce((s,x)=>s+x.amount,0)))
+      +ms('Toplam faiz / kâr|Total interest',money(z.rows.reduce((s,x)=>s+x.interest,0)))
+      +(a.graceMonths?ms('Ödemesiz dönem faizi (taksitlere dağıtılır)|Grace-period interest (spread over instalments)',money(a.opening-a.balance)):'');
+     if(Math.abs(z.remaining)>1)h+='<p class="late small">'+mt('Plan sonunda borç kalıyor; bilgileri kontrol et.|Balance remains at the end; check inputs.')+'</p>';
+     h+='<p class="small muted">'+mt('Bankanın ekranıyla karşılaştır: kalan taksit sayısı, son taksit tarihi ve kalan borç tutmalı.|Compare with your bank: remaining count, final date and balance should match.')+'</p>';
+    }else{
+     const end=z.rows.at(-1);
+     h+=ms('Tahmini bitiş|Projected payoff',fmtDate(end?.scheduled||a.first)+' · '+fmtNum(z.rows.length*({weekly:7,fortnight:14}[a.freq]||30.44)/365.25)+' '+mt('yıl|years'))
+      +(next?ms('Sıradaki taksit|Next repayment',fmtDate(next.scheduled||next.date)+' · '+money(next.amount)):'')
+      +ms('Aylık faiz (bugünkü bakiyeyle, tahmini)|Monthly interest now (estimate)',money(Math.max(0,a.balance-a.offset)*a.rate/1200));
+    }
+    ml('preview').innerHTML=h;
+   }catch(e){
+    const f=e.field&&ml(e.field);const msg=e.message.split(' / ')[I18N.lang==='en'?1:0]||e.message;
+    if(f&&!f.closest('[hidden]')){f.setAttribute('aria-invalid','true');const note=document.createElement('small');note.className='field-error';note.textContent=msg;f.parentElement.append(note)}
+    ml('preview').textContent=msg;
    }
   }
-  $('.mlform',root).oninput=preview;preview();
-  mc('calcN',()=>{const a=read();ml('n').value=M.count(a,a.termMonths);manualCount=false;preview()});
+  $$('#ml_model button',root).forEach(b=>b.onclick=()=>setModel(b.dataset.model));
+  $('.mlform',root).oninput=preview;setModel(model);
   mc('cancel',requestCloseModal);
+  if(old)mc('del',async()=>{
+   if(paid(o).length&&!confirm(mt('Bu krediye bağlı onaylı taksitler kalır (gider olarak). Kredi silinsin mi?|Confirmed payments stay as expenses. Delete loan?')))return;
+   if(!paid(o).length&&!confirm(mt('Kredi silinsin mi?|Delete loan?')))return;
+   const changes=paid(o).map(t=>({...t,loanId:undefined,due:undefined,closing:undefined,updatedAt:Date.now()}));
+   await financeCommit({...o,deleted:true,updatedAt:Date.now()},changes);closeModal();render();
+  });
   mc('save',async()=>{
-   const a=read();M.check(a);M.plan(a,paid(l));if(lock&&(a.repayMode!==l.repayMode||a.business!==l.business||a.monthlyBank!==l.monthlyBank)&&!confirmHistory(l,l.start))return;
+   const a=build();M.check(a);M.plan(a,old?paid(o):[]);
    if(!old&&D.recurring.some(r=>r.propertyId===p.id&&r.active!==false&&r.category==='Kredi'&&(!r.end||r.end>=a.track.slice(0,7))))throw Error(mt('Çift gideri önlemek için eski kredi tekrarına bitiş ayı girin.|Set an end month on the existing repayment first.'));
-   await save('loans',a);closeModal();render();
+   let changes=[];
+   if(old&&paid(o).length){
+    // Onaylı ama bankayla doğrulanmamış taksitlerin faiz/anapara payını yeni plana göre yeniden dağıt
+    const list=paid(o),z=M.plan(a,list.map(t=>t.interestVerified===true?t:{...t,interest:undefined}));
+    for(const t of list){if(t.interestVerified===true)continue;const row=z.rows.find(x=>x.date===t.due);if(!row)continue;
+     const interest=M.round(Math.min(t.amount,row.interest)),principal=M.round(t.amount-interest);
+     if(Math.abs(interest-t.interest)>.004||Math.abs((t.closing??0)-row.balance)>.004)changes.push({...t,interest,principal,closing:row.balance,updatedAt:Date.now()});}
+    if(changes.length&&!confirm(mt(`${changes.length} onaylı taksitin faiz/anapara payı yeni plana göre güncellensin mi? (Bankayla doğrulanmış olanlara dokunulmaz)|Update the interest/principal split of ${changes.length} confirmed payments? (Bank-verified ones are kept)`)))changes=[];
+   }
+   await financeCommit({...a,updatedAt:Date.now()},changes);closeModal();render();
   });
  });
 }
-
 
 function loanSchedule(p,l){
  const z=plans.get(l.id),money=n=>fmtMoney(n,p.currency),rows=z.rows;
@@ -241,50 +298,94 @@ function loanPay(t){
   });
  });
 }
-const mlKinds={rate:'Faiz oranı (%)|Rate (%)',offset:'Offset bakiyesi|Offset balance',bank:'Yeni banka taksiti|New bank payment',charge:'Banka faiz kesintisi|Bank interest posted',extra:'Ek ödeme|Extra repayment',redraw:'Redraw',balance:'Banka bakiye kontrolü|Bank balance check',fee:'Borç hesabına eklenen ücret|Fee debited to loan'};
-function loanEvents(p,l){
- const z=plans.get(l.id)||{rows:[],postings:[],checks:[]},money=n=>fmtMoney(n,p.currency);
- openModal(`<h3>${esc(l.name)} · ${mt('Hareketler|Events')}</h3><p class="small muted">${mt('Faiz, taksit ve offset ayrı tarihlerde değişebilir. Gerçek faiz kesintisi aynı dönemin tahminini değiştirir. Eski onaylı taksitlerin faiz payları otomatik değişmez.|Rates, payments and offset have independent effective dates. Actual charges replace the cycle estimate. Recorded interest portions remain unchanged.')}</p>
- <div class="fields2">${field('when','Geçerlilik tarihi|Effective date',todayISO(),'date')+field('kind','Hareket|Change','offset',mlKinds)+field('value','Yeni değer|New value')+field('account','Offset hesabı|Offset account','main','text')+field('cycle','Faiz dönemi (YYYY-AA)|Interest cycle (YYYY-MM)',todayISO().slice(0,7),'month')}</div>
- <div class="row">${mb('exit','Kapat|Close')+mb('addEvent','Ekle|Add','primary')}</div>
- <div class="mlscroll eventlist">${l.events.map((e,i)=>ms(esc(fmtDate(e.date))+' · '+mt(mlKinds[e.kind]||e.kind)+(e.kind==='offset'?' · '+esc(e.account||'main'):'')+(e.cycle?' · '+esc(e.cycle):''),`${e.kind==='rate'?esc(e.value+'%'):money(e.value)} ${mb('remove'+i,'×')}`)).join('')}</div>
- ${l.method==='daily'?`<details open class="formgroup"><summary>${mt('Faiz kesintisi kontrolü|Posted interest audit')}</summary><div class="history-list">${z.postings.filter(x=>x.date<=todayISO()).slice().reverse().map(x=>`<button class="history-row charge-row" data-charge="${esc(x.cycle)}"><div class="spread"><strong>${fmtDate(x.date)}</strong><span class="tag ${x.verified?'in':''}">${x.verified?mt('Banka|Bank'):mt('Tahmin|Estimate')}</span></div><div class="spread"><span>${mt('Hesaplanan|Estimated')} · ${money(x.estimate)}</span><strong>${money(x.amount)} ›</strong></div>${x.verified?'<small>'+mt('Fark|Difference')+' '+money(x.amount-x.estimate)+'</small>':''}</button>`).join('')}</div></details>`:''}
- ${z.checks?.length?`<details open class="formgroup"><summary>${mt('Banka bakiye karşılaştırması|Bank balance comparison')}</summary>${z.checks.map(c=>ms(fmtDate(c.date),money(c.actual)+' · Δ '+money(c.diff))).join('')}</details>`:''}
- ${z.error?'<p class="late">'+esc(z.error)+'</p>':''}`,root=>{
-  function kindUI(){
-   ml('account').parentElement.hidden=mv('kind')!=='offset';
-   ml('cycle').parentElement.hidden=mv('kind')!=='charge';
-  }
+// ---- Kredi hareketleri (v0.12): sekmeli, her işlemin kendi alanları ----
+const mlKinds={rate:'Faiz oranı|Rate',offset:'Offset bakiyesi|Offset balance',bank:'Taksit değişikliği|Repayment change',charge:'Banka faiz kesintisi|Bank interest posted',extra:'Ek anapara ödemesi|Extra repayment',redraw:'Redraw',balance:'Banka bakiye kontrolü|Bank balance check',fee:'Krediye eklenen ücret|Fee debited to loan'};
+function loanEvents(p,l,tab){
+ const z=plans.get(l.id)||{rows:[],postings:[],checks:[]},money=n=>fmtMoney(n,p.currency),today=todayISO(),variable=loanModel(l)==='variable';
+ const tabs=variable?[['rate','Faiz ve taksit|Rate & repayment'],['charge','Kesilen faiz|Interest posted'],['offset','Offset'],['other','Diğer|Other']]:[['other','Ek ödeme ve kontrol|Extra & checks']];
+ tab=tabs.some(t=>t[0]===tab)?tab:tabs[0][0];
+ const ch=loanChanges(l),curRate=ch.currentRate?.value??l.rate,curBank=[...l.events].filter(e=>e.kind==='bank'&&e.date<=today).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.value??l.bank;
+ const offs=l.events.filter(e=>e.kind==='offset'),accounts=[...new Set(['main',...offs.map(e=>e.account||'main')])],curOff=accounts.reduce((s,a)=>s+([...offs].filter(e=>(e.account||'main')===a&&e.date<=today).sort((x,y)=>x.date.localeCompare(y.date)).at(-1)?.value??(a==='main'?l.offset:0)),0);
+ const snap=z.snapshot,list=kinds=>l.events.map((e,i)=>({e,i})).filter(x=>kinds.includes(x.e.kind)).sort((a,b)=>b.e.date.localeCompare(a.e.date));
+ const row=({e,i})=>`<div class="spread ev-row"><span>${fmtDate(e.date)} · ${esc(mt(mlKinds[e.kind]||e.kind))}${e.kind==='offset'&&accounts.length>1?' · '+esc(e.account||'main'):''}${e.kind==='bank'&&e.note?' · '+esc(e.note):''}</span><span class="row" style="gap:6px;flex-wrap:nowrap"><strong>${e.kind==='rate'?'%'+esc(String(e.value)):money(e.value)}</strong>${mb('remove'+i,'×')}</span></div>`;
+ let body='';
+ if(tab==='rate'){
+  body=`<div class="formgroup"><h4>${mt('Faiz değişikliği ekle|Add rate change')}</h4><div class="fields2">${field('rDate','Yeni faizin başladığı gün|Rate effective date',today,'date')+field('rRate','Yeni yıllık faiz (%)|New annual rate (%)','')}</div>
+   <div class="fields2">${field('rBank','Yeni taksit (öneri, düzeltebilirsin)|New repayment (suggested, editable)','')+field('rBankDate','Yeni taksit hangi ödemeden itibaren|New repayment from','','date')}</div>
+   <label class="mlcheck"><input type="checkbox" id="ml_keep"> ${mt('Taksiti değiştirme (aynı tutarı ödemeye devam)|Keep repayment unchanged (pay the same)')}</label>
+   <p class="small muted" id="ml_rHint"></p><div class="row">${mb('addRate','Ekle|Add','primary')}</div></div>
+   <div class="card list">${list(['rate','bank']).map(row).join('')||'<div class="muted small">'+mt('Henüz faiz/taksit değişikliği yok|No changes yet')+'</div>'}</div>`;
+ }else if(tab==='charge'){
+  const posts=z.postings.filter(x=>x.date<=today).slice().reverse();
+  body=`<p class="small muted">${mt('Her ay bankanın "INTEREST" satırını gir. Vergi ve geçmiş için bankanın tutarı esas alınır; hesaplanan sadece tahmindir.|Enter the bank\'s monthly INTEREST line. The bank amount is used for tax and history; calculated is an estimate.')}</p>
+   <div class="card list">${posts.map(x=>`<button class="history-row charge-row" data-charge="${esc(x.cycle)}"><div class="spread"><strong>${fmtDate(x.date)}</strong>${x.verified?`<strong>${money(x.amount)}</strong>`:`<span class="tag warn">${mt('gir|enter')}</span>`}</div><div class="spread small muted"><span>${mt('Hesaplanan|Calculated')} ${money(x.estimate)}</span>${x.verified?`<span>${mt('Fark|Diff')} ${money(x.amount-x.estimate)}</span>`:''}</div></button>`).join('')||'<div class="muted small">'+mt('Bu dönemde faiz kesintisi yok|No postings yet')+'</div>'}</div>`;
+ }else if(tab==='offset'){
+  body=`<div class="formgroup"><h4>${mt('Offset bakiyesi gir|Set offset balance')}</h4><div class="fields2">${field('oDate','Tarih|Date',today,'date')+field('oValue','Bakiye|Balance','')}${accounts.length>1||offs.some(e=>e.account&&e.account!=='main')?field('oAcc','Hesap|Account','main','text'):''}</div>
+   <p class="small muted">${mt('Offset, taksiti değil faizi azaltır. Bakiye ay içinde çok değişiyorsa ortalama bir tutar yeterli; gerçek faiz zaten bankadan girilir.|Offset reduces interest, not the repayment. An average balance is fine; actual interest comes from the bank.')}</p><div class="row">${mb('addOff','Ekle|Add','primary')}</div></div>
+   <div class="card list">${list(['offset']).map(row).join('')||'<div class="muted small">'+mt('Offset kaydı yok|No offset entries')+'</div>'}</div>`;
+ }else{
+  body=`<div class="formgroup"><h4>${mt('İşlem ekle|Add')}</h4><div class="fields2">${field('xKind','İşlem|Type','extra',variable?{extra:mlKinds.extra,redraw:mlKinds.redraw,fee:mlKinds.fee,balance:mlKinds.balance}:{extra:mlKinds.extra,balance:mlKinds.balance})+field('xDate','Tarih|Date',today,'date')+field('xValue','Tutar|Amount','')}</div>
+   <div class="row">${mb('addX','Ekle|Add','primary')}</div></div>
+   <div class="card list">${list(['extra','redraw','fee','balance']).map(row).join('')||'<div class="muted small">'+mt('Kayıt yok|No entries')+'</div>'}</div>
+   ${z.checks?.length?`<div class="section-title">${mt('Banka bakiyesi karşılaştırması|Bank balance comparison')}</div><div class="card list">${z.checks.map(c=>ms(fmtDate(c.date),money(c.actual)+' · Δ '+money(c.diff))).join('')}</div>`:''}`;
+ }
+ openModal(`<div class="spread"><h3>${esc(l.name)}</h3>${mb('exit','Kapat|Close')}</div>
+  <div class="loan-sum">${variable?ms('Güncel faiz|Current rate','%'+(+curRate).toLocaleString(I18N.locale(),{maximumFractionDigits:4}))+ms('Güncel taksit|Current repayment',money(curBank))+(curOff?ms('Offset','≈ '+money(curOff)):''):''}${ms('Tahmini bakiye|Estimated balance',money(loanModel(l)==='annuity'?(z.rows.filter(x=>x.date<=today).at(-1)?.contract??l.balance):(snap?.balance??l.balance)))}</div>
+  ${tabs.length>1?`<div class="seg ev-tabs">${tabs.map(([k,t])=>`<button type="button" data-tab="${k}" class="${k===tab?'on':''}">${mt(t)}</button>`).join('')}</div>`:''}
+  ${body}${z.error?'<p class="late">'+esc(z.error)+'</p>':''}`,root=>{
+  mc('exit',closeModal);
+  $$('[data-tab]',root).forEach(b=>b.onclick=()=>loanEvents(p,l,b.dataset.tab));
   $$('[data-charge]',root).forEach(b=>b.onclick=()=>loanChargeForm(p,l,z.postings.find(x=>x.cycle===b.dataset.charge)));
-  ml('kind').onchange=kindUI;kindUI();ml('when').onchange=()=>{ml('cycle').value=mv('when').slice(0,7)};
-  async function change(events,txChanges=[]){
-   const a={...l,events,updatedAt:Date.now()};M.check(a);M.plan(a,paid(l));
-   await financeCommit(a,txChanges);render();loanEvents(p,a);
+  async function change(events,txChanges=[]){const a={...l,events,updatedAt:Date.now()};M.check(a);M.plan(a,paid(l));await financeCommit(a,txChanges);render();loanEvents(p,a,tab)}
+  const dup=(kind,date,acc)=>l.events.some(e=>e.kind===kind&&e.date===date&&(kind!=='offset'||(e.account||'main')===acc));
+  const locked=date=>{if(isPeriodLocked(p.id,date))throw Error(mt('Bu tarih kilitli.|Date is locked.'))};
+  if(tab==='rate'){
+   const days={weekly:7,fortnight:14}[l.freq];
+   const suggest=()=>{
+    const date=mv('rDate'),rate=parseAmount(mv('rRate'));ml('rBank').disabled=ml('rBankDate').disabled=ml('keep').checked;
+    if(!M.valid(date)||!(rate>=0)){ml('rHint').textContent='';return}
+    const nextDue=(z.rows.find(x=>x.date>M.shift(date,6))||{}).date||'';if(!mv('rBankDate'))ml('rBankDate').value=nextDue;
+    try{const s=M.plan(l,paid(l),date).snapshot,remaining=z.rows.filter(x=>x.date>=(mv('rBankDate')||date)).length||1,r=rate/100*(days?days/365:1/12);
+     const v=M.round(M.pmt(Math.max(0,(s?.balance??l.balance)-curOff),r,remaining));if(!ml('rBank').dataset.touched)ml('rBank').value=v;
+     ml('rHint').textContent=mt(`Öneri: bakiye ${money(s?.balance??l.balance)}, kalan ${remaining} ödeme ile hesaplandı. Bankanın bildirdiği tutar farklıysa onu yaz.|Suggestion from balance ${money(s?.balance??l.balance)} over ${remaining} remaining payments. Use the bank's figure if different.`);}catch{}
+   };
+   ml('rBank').oninput=()=>{ml('rBank').dataset.touched='1'};['rDate','rRate','rBankDate','keep'].forEach(k=>ml(k).addEventListener(k==='keep'?'change':'input',suggest));
+   mc('addRate',async()=>{
+    const date=mv('rDate'),rate=parseAmount(mv('rRate'));if(!M.valid(date)||!(rate>=0&&rate<=50))throw Error(mt('Tarih ve faizi kontrol et.|Check date and rate.'));
+    locked(date);if(dup('rate',date))throw Error(mt('Bu tarihte faiz değişikliği var.|A rate change exists on that date.'));
+    const ev=[...l.events,{id:uid(),kind:'rate',date,value:rate}];
+    if(!ml('keep').checked){const bd=mv('rBankDate'),bv=parseAmount(mv('rBank'));if(!M.valid(bd)||!(bv>0))throw Error(mt('Yeni taksit ve tarihini kontrol et.|Check new repayment and date.'));if(dup('bank',bd))throw Error(mt('Bu tarihte taksit değişikliği var.|A repayment change exists on that date.'));ev.push({id:uid(),kind:'bank',date:bd,value:bv})}
+    if(!confirmHistory(l,date))return;return change(ev.sort((a,b)=>a.date.localeCompare(b.date)));
+   });
   }
-  mc('exit',closeModal);mc('addEvent',async()=>{
-   const date=mv('when'),kind=mv('kind'),value=mn('value'),account=mv('account').trim()||'main',cycle=mv('cycle');
-   if(!mv('value')||!M.valid(date)||kind==='charge'&&(l.method!=='daily'||!cycle)||['charge','extra','redraw','fee','balance'].includes(kind)&&date>todayISO())throw Error(mt('Tarihi, dönemi ve tutarı kontrol edin.|Check date, cycle and amount.'));
-   if(isPeriodLocked(p.id,date))throw Error(mt('Bu tarih kilitli.|Date is locked.'));
-   if(l.events.some(e=>e.kind===kind&&(kind==='charge'?(e.cycle||e.date.slice(0,7))===cycle:e.date===date&&(kind!=='offset'||(e.account||'main')===account))))throw Error(mt('Aynı hareket mevcut; önce silin veya başka tarih seçin.|Duplicate event; remove existing or choose another date.'));
-   const e={id:uid(),date,kind,value,...(kind==='offset'?{account}:{}),...(kind==='charge'?{cycle}:{})},changes=[];
+  if(tab==='offset')mc('addOff',async()=>{
+   const date=mv('oDate'),value=parseAmount(mv('oValue')),account=(ml('oAcc')?mv('oAcc').trim():'')||'main';
+   if(!M.valid(date)||!(value>=0))throw Error(mt('Tarih ve bakiyeyi kontrol et.|Check date and balance.'));locked(date);
+   if(dup('offset',date,account))throw Error(mt('Bu tarihte offset kaydı var.|An offset entry exists on that date.'));
+   if(!confirmHistory(l,date))return;return change([...l.events,{id:uid(),kind:'offset',date,value,account}].sort((a,b)=>a.date.localeCompare(b.date)));
+  });
+  if(tab==='other')mc('addX',async()=>{
+   const kind=mv('xKind'),date=mv('xDate'),value=parseAmount(mv('xValue'));
+   if(!M.valid(date)||date>today||!(value>0))throw Error(mt('Tarih (bugün ya da önce) ve tutarı kontrol et.|Check date (today or earlier) and amount.'));locked(date);
+   if(dup(kind,date))throw Error(mt('Bu tarihte aynı işlem var.|Same entry exists on that date.'));
+   const e={id:uid(),date,kind,value},changes=[];
    if(kind==='extra'){
     const candidates=D.tx.filter(t=>!t.loanId&&!t.pending&&!t.sharedId&&t.propertyId===p.id&&historicalLoanCategories.has(t.category)&&t.date===date&&Math.abs(t.amount-value)<.01);
     if(candidates.length>1)throw Error(mt('Birden fazla eski gider var. Önce kayıtları kontrol edin.|Multiple existing expenses. Review them first.'));
-    const prior=candidates[0];
-    if(prior&&!confirm(mt('Mevcut gideri bu ek ödemeye bağlayalım mı?|Link existing expense to this extra payment?')))return;
-    e.txId=prior?.id||'ma_'+e.id;changes.push({...prior,id:e.txId,loanId:l.id,loanAdjustment:true,loanEventId:e.id,due:date,date,amount:value,principal:value,interest:0,closing:0,interestVerified:true,propertyId:p.id,currency:p.currency,type:'out',category:'Kredi Anapara',previousCategory:prior?.category,desc:l.name+' · '+mt('Ek ödeme|Extra repayment'),pending:false,updatedAt:Date.now()})
+    const prior=candidates[0];if(prior&&!confirm(mt('Mevcut gideri bu ek ödemeye bağlayalım mı?|Link existing expense to this extra payment?')))return;
+    e.txId=prior?.id||'ma_'+e.id;changes.push({...prior,id:e.txId,loanId:l.id,loanAdjustment:true,loanEventId:e.id,due:date,date,amount:value,principal:value,interest:0,closing:0,interestVerified:true,propertyId:p.id,currency:p.currency,type:'out',category:'Kredi Anapara',previousCategory:prior?.category,desc:l.name+' · '+mt('Ek ödeme|Extra repayment'),pending:false,updatedAt:Date.now()});
    }
-   if(!confirmHistory(l,date))return;
-   return change([...l.events,e].sort((a,b)=>a.date.localeCompare(b.date)),changes);
+   if(!confirmHistory(l,date))return;return change([...l.events,e].sort((a,b)=>a.date.localeCompare(b.date)),changes);
   });
-  l.events.forEach((e,i)=>mc('remove'+i,async()=>{
-   if(isPeriodLocked(p.id,e.date)){throw Error(mt('Bu tarih kilitli.|Date is locked.'))}if(!confirmHistory(l,e.date)||!confirm(mt('Hareket silinsin mi?|Remove event?')))return;
+  l.events.forEach((e,i)=>{if(!ml('remove'+i))return;mc('remove'+i,async()=>{
+   locked(e.date);if(!confirmHistory(l,e.date)||!confirm(mt('Kayıt silinsin mi?|Remove entry?')))return;
    const t=e.txId&&D.tx.find(t=>t.id===e.txId);
    const txChanges=t?[t.previousCategory?{...t,loanId:undefined,loanAdjustment:undefined,loanEventId:undefined,category:t.previousCategory,updatedAt:Date.now()}:{...t,deleted:true,updatedAt:Date.now()}]:[];
    return change(l.events.filter((_,j)=>i!==j),txChanges);
-  }));
+  })});
  });
 }
+
 function confirmHistory(l,date){
  return !paid(l).some(t=>t.date>=date)||confirm(mt('Bu hareket geçmiş hesaplanan bakiyeleri değiştirir. Kaydedilmiş taksit tutarları ve faiz payları korunur. Devam edilsin mi?|This changes historical estimates. Recorded payment amounts and interest portions are preserved. Continue?'))
 }
@@ -316,7 +417,7 @@ function loanAnalytics(l,p,z){
  const chart=`<svg role="img" aria-label="${mt('Tahmini borç|Projected debt')}" viewBox="0 0 300 80" style="width:100%;max-height:130px;color:var(--brand)"><polygon fill="currentColor" opacity=".10" points="0,75 0,${75-70*l.balance/max} ${points} 300,75"/><polyline stroke="currentColor" stroke-width="2" fill="none" points="0,${75-70*l.balance/max} ${points}"/></svg>`;
  const aRate=l.events.filter(e=>e.kind==='rate'&&e.date<=now).at(-1)?.value??l.rate;
  const offset=z.snapshot?.offset??l.offset;
- const balance=z.snapshot?.balance??last?.balance??l.balance;
+ const balance=loanModel(l)==='annuity'?loanDebt(l):z.snapshot?.balance??last?.balance??l.balance;
  return `<details class="mlanalytics"><summary>${mt('Analiz ve ödeme dağılımı|Analysis & allocation')} · ${esc(periodLabel(S.period))}</summary>
  ${ms('Anapara|Principal',money(sum('principal')))+ms('Faiz|Interest',money(sum('interest')))+ms('Banka doğrulamalı faiz|Bank-verified interest',money(a.filter(t=>t.interestVerified===true).reduce((s,t)=>s+t.interest,0)))}
  <div class="mlratio"><div style="width:${sum('amount')?100*sum('principal')/sum('amount'):0}%"></div></div>

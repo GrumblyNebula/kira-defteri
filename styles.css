@@ -641,3 +641,25 @@ body.modal-active{overflow:hidden;overscroll-behavior:none}
 
 /* v0.11.3: Ayarlar'da ülke vurgusu kutusu başlıktan ayrı dursun */
 .appearance .mlcheck { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+
+/* v0.12: kredi formu, hareket sekmeleri, alış satırları */
+#ml_model { margin-bottom: 4px; }
+.ev-tabs { margin: 10px 0; overflow-x: auto; }
+.ev-tabs button { white-space: nowrap; }
+.loan-sum { border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; margin: 6px 0 4px; }
+.ev-row { padding: 7px 0; border-bottom: 1px solid var(--line); gap: 8px; align-items: center; }
+.ev-row:last-child { border-bottom: 0; }
+.acq-row { display: grid; gap: 6px; align-items: center; margin-bottom: 6px; }
+.acq-deposits { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) auto; }
+.acq-fx { grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, .8fr) auto; }
+.acq-fx .inp[data-f="note"] { grid-column: 1 / -2; }
+.acq-costs { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+.acq-row .inp { padding: 8px 9px; min-height: 40px; }
+@media (max-width: 480px) {
+  .acq-deposits { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .acq-deposits .inp[data-f="note"] { grid-column: 1 / -2; }
+  .acq-fx { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "d d x" "c a ." "r n n"; }
+  .acq-fx [data-f="date"] { grid-area: d; } .acq-fx [data-f="from"] { grid-area: c; } .acq-fx [data-f="amount"] { grid-area: a; }
+  .acq-fx [data-f="rate"] { grid-area: r; } .acq-fx .inp[data-f="note"] { grid-area: n; grid-column: auto; } .acq-fx [data-delrow] { grid-area: x; }
+  .acq-deposits { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
+}

@@ -32,7 +32,7 @@ function financeSummary(v){
   if(p.valuation){g.assets+=p.valuation;g.count++}
   for(const l of D.loans.filter(l=>l.propertyId===p.id&&!l.closed)){
    const a=paid(l).sort((x,y)=>x.due.localeCompare(y.due)),z=plans.get(l.id);
-   g.debt+=z?.snapshot?.balance??a.at(-1)?.closing??l.balance;
+   g.debt+=loanDebt(l);
    if(z?.error){errors.push(p.name+' · '+z.error);continue;}
    if(z.remaining>1)errors.push(`${p.name} · ${l.name} · ${mt('Plan sonunda borç kalıyor|Balance at maturity')} ${fmtMoney(z.remaining,p.currency)}`);
    if(D.recurring.some(r=>r.active!==false&&r.propertyId===p.id&&r.category?.startsWith('Kredi')&&(!r.end||r.end>=l.track.slice(0,7))))errors.push(`${p.name} · ${mt('Kredi tekrarı var, çift kaydı kontrol edin|Check duplicate loan recurrence')}`);
