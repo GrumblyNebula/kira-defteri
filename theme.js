@@ -15,18 +15,26 @@ const Appearance = (() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.surface = glass ? 'glass' : 'solid';
     document.querySelector('meta[name="theme-color"]').content = glass
-      ? (theme === 'dark' ? '#151b25' : '#f4f5f7')
-      : (theme === 'dark' ? '#18202a' : '#ffffff');
+      ? theme === 'dark'
+        ? '#151b25'
+        : '#f4f5f7'
+      : theme === 'dark'
+        ? '#18202a'
+        : '#ffffff';
   }
 
   apply();
   system.addEventListener('change', apply);
   return {
-    get preference() { return preference; },
+    get preference() {
+      return preference;
+    },
     set(value) {
       if (!choices.includes(value)) return;
       preference = value;
-      try { localStorage.setItem(key, preference); } catch {}
+      try {
+        localStorage.setItem(key, preference);
+      } catch {}
       apply();
     },
   };
