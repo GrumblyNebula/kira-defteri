@@ -115,6 +115,7 @@ function valueView() {
   $('#subBack').onclick = subBack;
   $('#valueAdd').onclick = () => valueForm(p);
   $('#valueCost').onclick = () => purchaseForm(p);
+  fillFx($('#view'));
   if ($('#cgtAdd'))
     $('#cgtAdd').onclick = () => {
       valueForm(p);
@@ -234,22 +235,32 @@ function drawValueChart(p, rows) {
         '</p>'
       : '');
 }
-// ---- Alış kaydı (v0.12): bedel, kredi, peşinat/deposit, döviz bozdurma, masraflar; CGT maliyet tabanı ----
+// ---- Alış (v0.3.0): bedel ve tarih mülkte; ödemeler ve alış masrafları normal kayıt (kendi tarihi, kuru, belgesi) ----
+/** Alış kayıtları: peşinat / ödeme (acqPart: payment) ve alış masrafları (acqPart: cost) */
+function acqTx(p) {
+  return D.tx
+    .filter(t => t.propertyId === p.id && !t.pending && (t.acqPart || Categories.isAcq(t)))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
 function acqOf(p) {
-  const a = p.acq && typeof p.acq === 'object' ? p.acq : {};
+  const a = p.acq && typeof p.acq === 'object' ? p.acq : {},
+    tx = acqTx(p);
   return {
     price: a.price ?? p.cost ?? null,
     date: a.date || p.bought || '',
+    financed: !!a.financed || (a.financed === undefined && a.loan > 0),
     loan: a.loan ?? null,
-    deposits: Array.isArray(a.deposits) ? a.deposits : [],
-    fx: Array.isArray(a.fx) ? a.fx : [],
-    costs: Array.isArray(a.costs) ? a.costs : [],
+    payments: tx.filter(t => t.acqPart === 'payment' || t.category === 'Alış Ödemesi'),
+    costs: tx.filter(t => t.acqPart === 'cost' || (t.acqPart !== 'payment' && t.category !== 'Alış Ödemesi')),
+    // v0.12 ve öncesi: mülkün içinde saklanan satırlar (kayda dönüştürülmemiş)
+    legacyCosts: Array.isArray(a.costs) ? a.costs : [],
+    legacyDeposits: Array.isArray(a.deposits) ? a.deposits : [],
     rates: a.rates || null,
     rateDate: a.rateDate || '',
     note: a.note || '',
   };
 }
-const acqCostTotal = a => Money.sum(a.costs, c => +c.amount || 0);
+const acqCostTotal = a => Money.add(Money.sum(a.costs, c => +c.amount || 0), Money.sum(a.legacyCosts || [], c => +c.amount || 0));
 function residentFrom() {
   const v = store('auResidentFrom');
   return Mortgage.valid(v) ? v : '';
@@ -279,21 +290,18 @@ function acqSummaryHTML(p, latest) {
   if (!(a.price > 0)) return ms('Alış bedeli|Purchase price', '—');
   const costs = acqCostTotal(a),
     total = a.price + costs,
-    equity = a.loan != null ? total - a.loan : null,
+    paid = Money.sum(a.payments, t => t.amount),
     base = cgtBase(p),
     res = residentFrom();
   const audAt = a.rates ? valueConvert({ amount: total, rates: a.rates }, cur, 'AUD') : null,
     latestAud = latest ? valueConvert(latest, cur, 'AUD') : null;
   return (
     ms('Alış bedeli|Purchase price', fmtMoney(a.price, cur) + ' · ' + fmtDate(a.date)) +
+    '<div class="right">' + fxSpan(a.price, cur, a.date) + '</div>' +
     (costs ? ms('Alış masrafları|Purchase costs', fmtMoney(costs, cur)) : '') +
-    ms(
-      'Toplam yatırım|Total investment',
-      fmtMoney(total, cur) + (audAt != null && cur !== 'AUD' ? ' · ' + fmtMoney(audAt, 'AUD') : ''),
-    ) +
-    (equity != null
-      ? ms('Kendi cebimizden (kredi hariç)|Own funds (excl. loan)', fmtMoney(equity, cur))
-      : '') +
+    ms('Toplam yatırım (bedel + masraflar)|Total investment (price + costs)', fmtMoney(total, cur)) +
+    '<div class="right">' + fxSpan(total, cur, a.date) + '</div>' +
+    (paid ? ms('Cebimizden ödenen (peşinat / ödeme)|Paid from our pocket', fmtMoney(paid, cur)) : '') +
     (latest
       ? ms(
           'Değer artışı (yerel)|Value change (local)',
@@ -324,85 +332,190 @@ function acqSummaryHTML(p, latest) {
       : '')
   );
 }
+/** Alış masrafı türleri (ülkeye göre): gov = devlet (vergi/harç), agent = aracılar, loan = kredi masrafları */
+const ACQ_TYPES = {
+  TR: [
+    ['tapu_harci', 'Tapu harcı', 'gov'],
+    ['doner', 'Döner sermaye', 'gov'],
+    ['kdv', 'KDV', 'gov'],
+    ['emlakci', 'Emlakçı komisyonu', 'agent'],
+    ['avukat', 'Avukat', 'agent'],
+    ['noter', 'Noter / tercüman', 'agent'],
+    ['ekspertiz', 'Ekspertiz (kredi)', 'loan'],
+    ['tahsis', 'Kredi tahsis ücreti', 'loan'],
+  ],
+  US: [
+    ['recording', 'Recording fees', 'gov'],
+    ['deed_stamp', 'Doc stamp tax (deed)', 'gov'],
+    ['title_owner', "Owner's title insurance", 'agent'],
+    ['settlement', 'Settlement / closing fee', 'agent'],
+    ['title_search', 'Title search', 'agent'],
+    ['attorney', 'Attorney', 'agent'],
+    ['inspection', 'Home inspection', 'agent'],
+    ['survey', 'Survey', 'agent'],
+    ['hoa_transfer', 'HOA estoppel / transfer', 'agent'],
+    ['agent_fee', "Buyer's agent", 'agent'],
+    ['note_stamp', 'Doc stamp tax (note)', 'loan'],
+    ['intangible', 'Intangible tax', 'loan'],
+    ['title_lender', "Lender's title insurance", 'loan'],
+    ['appraisal', 'Appraisal', 'loan'],
+    ['origination', 'Loan origination / points', 'loan'],
+  ],
+  AU: [
+    ['stamp', 'Stamp duty', 'gov'],
+    ['lto', 'Transfer registration (LTO)', 'gov'],
+    ['foreign', 'Foreign ownership surcharge', 'gov'],
+    ['conveyancer', 'Conveyancer', 'agent'],
+    ['searches', 'Searches', 'agent'],
+    ['inspection', 'Building & pest inspection', 'agent'],
+    ['buyers_agent', "Buyer's agent", 'agent'],
+    ['mortgage_reg', 'Mortgage registration', 'loan'],
+    ['lmi', 'LMI (mortgage insurance)', 'loan'],
+    ['loan_fee', 'Loan establishment fee', 'loan'],
+    ['valuation', 'Valuation (bank)', 'loan'],
+  ],
+};
+const ACQ_GROUPS = { gov: 'Devlet (vergi ve harç)|Government (taxes & fees)', agent: 'Aracılar|Intermediaries', loan: 'Kredi masrafları|Loan costs', other: 'Diğer alış masrafları|Other purchase costs' };
+const acqTypesFor = p => ACQ_TYPES[Countries.normalize(p.country)] || [];
+function acqTypeInfo(p, key) {
+  const x = acqTypesFor(p).find(t => t[0] === key) || Object.values(ACQ_TYPES).flat().find(t => t[0] === key);
+  return x ? { key: x[0], label: x[1], group: x[2] } : { key: 'other', label: L('Diğer', 'Other'), group: 'other' };
+}
+function acqRowHTML(kind, x = {}, p = null) {
+  const v = k => esc(x[k] ?? ''),
+    types = kind === 'cost' && p ? acqTypesFor(p) : [],
+    group = g => types.filter(t => t[2] === g);
+  return `<div class="acq-row acq2 acq-${kind}${kind === 'cost' ? ' with-type' : ''}" data-id="${esc(x.id || '')}" ${x.auto ? 'data-auto="1"' : ''}>
+    <input class="inp" data-f="date" type="date" value="${v('date')}" aria-label="${L('Tarih', 'Date')}">
+    ${
+      kind === 'cost'
+        ? `<select class="sel" data-f="type" aria-label="${L('Tür', 'Type')}">${['gov', 'agent', 'loan']
+            .filter(g => group(g).length)
+            .map(g => `<optgroup label="${esc(mt(ACQ_GROUPS[g]))}">${group(g).map(t => `<option value="${t[0]}" ${t[0] === x.type ? 'selected' : ''}>${esc(t[1])}</option>`).join('')}</optgroup>`)
+            .join('')}<option value="other" ${!x.type || x.type === 'other' || !types.some(t => t[0] === x.type) ? 'selected' : ''}>${L('Diğer', 'Other')}</option></select>`
+        : ''
+    }
+    <input class="inp" data-f="desc" type="text" autocomplete="off" placeholder="${esc(kind === 'cost' ? L('Açıklama (isteğe bağlı)', 'Description (optional)') : L('Peşinat / ödeme', 'Deposit / payment'))}" value="${v('desc')}">
+    <input class="inp" data-f="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="${L('Tutar', 'Amount')}" value="${v('amount')}">
+    <button type="button" class="btn small" data-delrow aria-label="${esc(L('Satırı sil', 'Remove row'))}">×</button>
+    <div class="acq-fx small muted"></div></div>`;
+}
 function purchaseForm(p) {
   const a = acqOf(p),
-    cur = p.currency;
-  const rowsHTML = (kind, list) => list.map(x => acqRow(kind, x)).join('');
+    cur = p.currency,
+    loan = D.loans.find(l => l.propertyId === p.id && !l.closed),
+    payRows = a.payments.length
+      ? a.payments.map(t => ({ id: t.id, date: t.date, desc: t.desc, amount: t.amount }))
+      : a.legacyDeposits.length
+        ? a.legacyDeposits.map(d => ({ date: d.date || a.date, desc: d.note || '', amount: d.amount }))
+        : [{ date: a.date, desc: '', amount: '', auto: true }],
+    costRows = a.costs.length
+      ? a.costs.map(t => ({ id: t.id, date: t.date, desc: t.desc, amount: t.amount, type: t.acqType || 'other' }))
+      : a.legacyCosts.map(c => ({ date: a.date, desc: c.label || '', amount: c.amount }));
+  let financed = a.financed || !!loan,
+    loanApi = null;
   openModal(
-    `<h3>${L('Alış bilgileri', 'Purchase details')} · ${esc(p.name)}</h3><div class="mlform">
-  <div class="fields2">${field('aPrice', 'Alış bedeli (' + cur + ')|Purchase price (' + cur + ')', a.price ?? '') + field('aDate', 'Alış tarihi|Purchase date', a.date, 'date')}${field('aLoan', 'Kredi tutarı|Loan amount', a.loan ?? '')}</div>
-  <section class="formgroup"><h4>${L('Peşinat / deposit ödemeleri', 'Deposit payments')}</h4><div id="acq_deposits">${rowsHTML('deposits', a.deposits)}</div><button type="button" class="btn small" data-addrow="deposits">+ ${L('Ödeme', 'Payment')}</button></section>
-  <section class="formgroup"><h4>${L('Döviz bozdurma', 'Currency conversions')}</h4><div id="acq_fx">${rowsHTML('fx', a.fx)}</div><button type="button" class="btn small" data-addrow="fx">+ ${L('Bozdurma', 'Conversion')}</button></section>
-  <section class="formgroup"><h4>${L('Alış masrafları', 'Purchase costs')}</h4><p class="small muted">${L('Tapu harcı, noter/avukat, emlakçı, diğer…', 'Stamp duty, conveyancing, agent, other…')}</p><div id="acq_costs">${rowsHTML('costs', a.costs)}</div><button type="button" class="btn small" data-addrow="costs">+ ${L('Masraf', 'Cost')}</button></section>
+    `<h3>${L('Alış bilgileri', 'Purchase details')} · ${esc(p.name)} <span class="tag">${esc(cur)}</span></h3><div class="mlform">
+  <div class="fields2">${field('aPrice', 'Alış bedeli (' + cur + ')|Purchase price (' + cur + ')', a.price ?? '') + field('aDate', 'Alış tarihi|Purchase date', a.date, 'date')}</div>
+  <div class="right small muted" id="aPriceFx"></div>
+  <div class="seg" id="aPay"><button type="button" data-pay="cash">${L('Peşin alım', 'Cash purchase')}</button><button type="button" data-pay="loan">${L('Kredili alım', 'With a loan')}</button></div>
+  <section class="formgroup"><h4>${L('Cebimizden ödenen (peşinat / ödemeler)', 'Paid from our pocket (deposit / payments)')}</h4>
+    <p class="small muted" id="aPayHint"></p>
+    <div id="acq_payment">${payRows.map(x => acqRowHTML('payment', x)).join('')}</div>
+    <button type="button" class="btn small" data-addrow="payment">+ ${L('Ödeme', 'Payment')}</button></section>
+  <section class="formgroup"><h4>${L('Alış masrafları', 'Purchase costs')}</h4>
+    <p class="small muted">${L('Sadece devlete, aracılara ve bankaya alış için ödenenler (türünü seç). Tadilat, eşya, DASK/sigorta ve satışta paylaştırılan vergi/aidat normal gider olarak kaydedilir.', 'Only what was paid to government, intermediaries and the bank for the purchase (pick a type). Renovation, furniture, insurance and settlement adjustments are recorded as normal expenses.')}</p>
+    <div id="acq_cost">${costRows.map(x => acqRowHTML('cost', x, p)).join('')}</div>
+    <button type="button" class="btn small" data-addrow="cost">+ ${L('Masraf', 'Cost')}</button></section>
+  <section class="formgroup" id="aLoanBox"><h4>${L('Kredi', 'Loan')}</h4>
+    ${
+      loan
+        ? loanCardHTML(p, loan) + `<div class="row"><button type="button" class="btn" id="aLoanEdit">${L('Krediyi düzenle', 'Edit loan')}</button><button type="button" class="btn" id="aLoanPage">Mortgage</button></div>`
+        : `<p class="small muted">${L('Mortgage sayfasındaki formun aynısı. Alışla birlikte kaydedilir; boş bırakırsan sonra Mortgage sayfasından girersin.', 'Same form as the Mortgage page. Saved together with the purchase; leave it empty to enter it later on the Mortgage page.')}</p><div id="acqLoan"></div>`
+    }</section>
   ${field('aNote', 'Not|Note', a.note, 'text')}
   <section class="formgroup"><h4>${L('AU vergi mukimliği', 'AU tax residency')}</h4>${field('aRes', 'Mukimlik başlangıcı (tüm mülkler için)|Residency start (all properties)', residentFrom(), 'date')}<p class="small muted">${L('Bu tarihten önce alınan mülklerde CGT maliyet tabanı, bu günkü piyasa değeridir (yol gösterici; muhasebecine teyit ettir). Tarih bu cihazda saklanır.', 'For properties bought before this date the CGT cost base is the market value on this date (guidance; confirm with your accountant). Stored on this device.')}</p></section>
   <div id="acq_sum" class="mlpreview"></div>
   <div class="row formfoot">${mb('exit', 'Vazgeç|Cancel') + mb('ok', 'Kaydet|Save', 'primary')}</div></div>`,
     root => {
-      const read = () => {
-        const n = v => {
-          v = String(v ?? '').trim();
-          return v === '' ? null : parseAmount(v);
-        };
-        const grab = kind =>
-          $$(`#acq_${kind} .acq-row`, root)
-            .map(r => {
-              const o = { id: r.dataset.id || uid() };
-              $$('[data-f]', r).forEach(i => {
-                o[i.dataset.f] =
-                  i.type === 'date' ||
-                  i.dataset.f === 'note' ||
-                  i.dataset.f === 'label' ||
-                  i.dataset.f === 'from'
-                    ? i.value.trim()
-                    : n(i.value);
-              });
-              return o;
-            })
-            .filter(o =>
-              Object.entries(o).some(([k, v]) => k !== 'id' && k !== 'from' && v !== null && v !== ''),
-            );
-        return {
-          price: n(mv('aPrice')),
-          date: mv('aDate'),
-          loan: n(mv('aLoan')),
-          deposits: grab('deposits'),
-          fx: grab('fx'),
-          costs: grab('costs'),
-          note: mv('aNote').trim(),
-        };
+      const num = v => {
+        v = String(v ?? '').trim();
+        return v === '' ? null : parseAmount(v);
       };
-      const sum = () => {
-        try {
-          const x = read();
-          const costs = x.costs.reduce((s, c) => s + (c.amount || 0), 0),
-            dep = x.deposits.reduce((s, d) => s + (d.amount || 0), 0);
-          $('#acq_sum', root).innerHTML =
-            (x.price ? ms('Toplam yatırım|Total investment', fmtMoney(x.price + costs, cur)) : '') +
-            (x.price && x.loan != null
-              ? ms('Kendi cebimizden|Own funds', fmtMoney(x.price + costs - x.loan, cur))
-              : '') +
-            (dep ? ms('Girilen peşinat toplamı|Deposits entered', fmtMoney(dep, cur)) : '') +
-            x.fx
-              .filter(f => f.amount && f.rate)
-              .map(f =>
-                ms(
-                  esc(f.from || '') + ' ' + fmtNum(f.amount) + ' × ' + f.rate,
-                  fmtMoney(f.amount * f.rate, cur),
-                ),
-              )
-              .join('');
-        } catch {}
+      const rowsOf = kind =>
+        $$(`#acq_${kind} .acq-row`, root).map(r => ({
+          el: r,
+          id: r.dataset.id || '',
+          date: $('[data-f="date"]', r).value,
+          desc: $('[data-f="desc"]', r).value.trim(),
+          type: $('[data-f="type"]', r)?.value || '',
+          amount: num($('[data-f="amount"]', r).value),
+        }));
+      const fxTimers = new WeakMap();
+      const rowFx = r => {
+        clearTimeout(fxTimers.get(r.el));
+        fxTimers.set(
+          r.el,
+          setTimeout(async () => {
+            const box = $('.acq-fx', r.el);
+            if (!(r.amount > 0) || !Mortgage.valid(r.date)) return (box.textContent = '');
+            const v = await FX.all(r.amount, cur, r.date);
+            box.textContent = FX.CURS.filter(c => c !== cur && v[c] != null)
+              .map(c => '≈ ' + fmtMoney(Math.round(v[c]), c).replace(/[,.]00(?=\D*$)/, ''))
+              .join(' · ') + (r.date ? ' · ' + L('o günün kuruyla', 'at that day’s rate') : '');
+          }, 350),
+        );
       };
-      $$('[data-addrow]', root).forEach(
-        b =>
-          (b.onclick = () => {
-            $('#acq_' + b.dataset.addrow, root).insertAdjacentHTML('beforeend', acqRow(b.dataset.addrow, {}));
-            bindRows();
-            sum();
-          }),
-      );
-      function bindRows() {
+      const setPay = m => {
+        financed = m === 'loan';
+        $$('#aPay button', root).forEach(b => b.classList.toggle('on', b.dataset.pay === m));
+        $('#aLoanBox', root).hidden = !financed;
+        $('#aPayHint', root).textContent = financed
+          ? L('Kredili alımda buraya peşinatı yaz. Kredinin satıcıya ödediği kısım buraya yazılmaz; kredi taksitleri ayrıca sayılır.', 'With a loan, enter the deposit here. The part the loan paid to the seller is not entered; loan repayments are counted separately.')
+          : L('Peşin alımda bedelin tamamını yaz (birden fazla ödemeyse tarihleriyle ayrı satırlar).', 'For a cash purchase enter the full price (separate dated rows if paid in parts).');
+        if (financed && !loan && !loanApi && $('#acqLoan', root))
+          loanEdit(p, null, {
+            mount: $('#acqLoan', root),
+            prefill: { a_start: mv('aDate') || '', v_asof: mv('aDate') || todayISO(p) },
+            onReady: api => (loanApi = api),
+          });
+        autoFill();
+        sum();
+      };
+      // Peşin alımda dokunulmamış ilk ödeme satırı bedeli ve tarihi kendiliğinden alır
+      const autoFill = () => {
+        const r = $('#acq_payment .acq-row[data-auto="1"]', root);
+        if (!r) return;
+        if (!$('[data-f="date"]', r).value || r.dataset.autoDate) {
+          $('[data-f="date"]', r).value = mv('aDate');
+          r.dataset.autoDate = '1';
+        }
+        if (!financed) $('[data-f="amount"]', r).value = mv('aPrice');
+      };
+      const sum = async () => {
+        const price = num(mv('aPrice')),
+          date = mv('aDate'),
+          pay = rowsOf('payment'),
+          cost = rowsOf('cost');
+        pay.concat(cost).forEach(rowFx);
+        const costs = Money.sum(cost, r => r.amount || 0),
+          paid = Money.sum(pay, r => r.amount || 0);
+        let h = '';
+        if (price) h += ms('Alış bedeli|Purchase price', fmtMoney(price, cur));
+        if (costs) h += ms('Alış masrafları|Purchase costs', fmtMoney(costs, cur));
+        if (price) h += ms('Toplam yatırım|Total investment', fmtMoney(price + costs, cur)) + '<div class="right small muted" id="sumFx"></div>';
+        if (paid) h += ms('Cebimizden ödenen|Paid from our pocket', fmtMoney(paid, cur));
+        if (financed && price && paid) h += ms('Krediyle ödenen (kalan)|Paid by the loan (rest)', fmtMoney(Math.max(0, price - paid), cur));
+        $('#acq_sum', root).innerHTML = h;
+        if (price && Mortgage.valid(date)) {
+          const v = await FX.all(price, cur, date),
+            t = await FX.all(price + costs, cur, date),
+            line = x => FX.CURS.filter(c => c !== cur && x[c] != null).map(c => '≈ ' + fmtMoney(Math.round(x[c]), c).replace(/[,.]00(?=\D*$)/, '')).join(' · ');
+          $('#aPriceFx', root).textContent = line(v) ? line(v) + ' · ' + L('alış günü kuruyla', 'at purchase-day rate') : '';
+          $('#sumFx', root) && ($('#sumFx', root).textContent = line(t));
+        } else $('#aPriceFx', root).textContent = '';
+      };
+      const bindRows = () =>
         $$('[data-delrow]', root).forEach(
           b =>
             (b.onclick = () => {
@@ -410,78 +523,121 @@ function purchaseForm(p) {
               sum();
             }),
         );
-      }
+      $$('[data-addrow]', root).forEach(
+        b =>
+          (b.onclick = () => {
+            $('#acq_' + b.dataset.addrow, root).insertAdjacentHTML('beforeend', acqRowHTML(b.dataset.addrow, { date: mv('aDate') }, p));
+            bindRows();
+            sum();
+          }),
+      );
+      $$('#aPay button', root).forEach(b => (b.onclick = () => setPay(b.dataset.pay)));
+      root.addEventListener('input', e => {
+        const r = e.target.closest('.acq-row');
+        if (r) {
+          delete r.dataset.auto;
+          delete r.dataset.autoDate;
+        }
+        if (e.target.id === 'ml_aPrice' || e.target.id === 'ml_aDate') autoFill();
+        if (!e.target.closest('#acqLoan')) sum();
+      });
+      root.addEventListener('change', e => {
+        if (e.target.id === 'ml_aDate') autoFill();
+        if (!e.target.closest('#acqLoan')) sum();
+      });
       bindRows();
-      root.addEventListener('input', sum);
-      sum();
+      setPay(financed ? 'loan' : 'cash');
+      fillFx(root);
+      $('#aLoanEdit', root) && ($('#aLoanEdit', root).onclick = () => loanEdit(p, loan));
+      $('#aLoanPage', root) &&
+        ($('#aLoanPage', root).onclick = () => {
+          closeModal();
+          openSub('mortgage');
+        });
       mc('exit', requestCloseModal);
       mc('ok', async () => {
-        const x = read(),
-          bad = m => {
-            throw Error(m);
-          };
-        if (x.price !== null && !(x.price > 0))
-          bad(L('Alış bedeli pozitif olmalı.', 'Price must be positive.'));
-        if (x.date && (!Mortgage.valid(x.date) || x.date > todayISO()))
-          bad(L('Alış tarihini kontrol et.', 'Check purchase date.'));
-        if (x.loan !== null && !(x.loan >= 0)) bad(L('Kredi tutarını kontrol et.', 'Check loan amount.'));
-        for (const d of x.deposits)
-          if (!(d.amount > 0) || (d.date && !Mortgage.valid(d.date)))
-            bad(L('Peşinat satırlarında tarih/tutar kontrol et.', 'Check deposit rows.'));
-        for (const f of x.fx)
-          if (!(f.amount > 0) || !(f.rate > 0) || (f.date && !Mortgage.valid(f.date)))
-            bad(
-              L(
-                'Bozdurma satırlarında tutar ve kuru kontrol et.',
-                'Check conversion rows (amount and rate).',
-              ),
-            );
-        for (const c of x.costs)
-          if (!(c.amount >= 0) || !c.label)
-            bad(L('Masraf satırlarında ad ve tutar gerekli.', 'Cost rows need a label and amount.'));
+        const bad = m => {
+          throw Error(m);
+        };
+        const price = num(mv('aPrice')),
+          date = mv('aDate'),
+          today = todayISO(p),
+          pay = rowsOf('payment').filter(r => r.amount !== null || r.desc),
+          cost = rowsOf('cost').filter(r => r.amount !== null || r.desc);
+        if (price !== null && !(price > 0)) bad(L('Alış bedelini kontrol et.', 'Check purchase price.'));
+        if (date && (!Mortgage.valid(date) || date > today)) bad(L('Alış tarihini kontrol et.', 'Check purchase date.'));
+        for (const r of pay.concat(cost)) {
+          if (!(r.amount > 0)) bad(L('Satırlarda tutar sıfırdan büyük olmalı.', 'Row amounts must be greater than zero.'));
+          if (!Mortgage.valid(r.date) || r.date > today) bad(L('Satırlardaki tarihleri kontrol et.', 'Check the row dates.'));
+        }
+        for (const r of cost) if (!r.desc) r.desc = r.type && r.type !== 'other' ? acqTypeInfo(p, r.type).label : '';
+        if (cost.some(r => !r.desc)) bad(L('"Diğer" türündeki masrafın adını yaz.', 'Name each "Other" cost.'));
         const res = mv('aRes');
         if (res && !Mortgage.valid(res)) bad(L('Mukimlik tarihini kontrol et.', 'Check residency date.'));
+        // Gömülü kredi formu: doldurulduysa önce doğrula (hatalıysa hiçbir şey kaydedilmez)
+        let loanFilled = false;
+        if (financed && loanApi) {
+          loanFilled = ['a_balance', 'v_balance'].some(k => ml(k) && mv(k).trim());
+          if (loanFilled) loanApi.check();
+        }
         store('auResidentFrom', res || null);
-        const old = acqOf(p);
-        let fx =
-          old.date === x.date && old.rates
-            ? { rates: old.rates, rateDate: old.rateDate }
-            : x.date
-              ? await valueFX(x.date)
-              : {};
+        const fresh = propById(p.id),
+          oldA = acqOf(fresh),
+          fx = oldA.date === date && oldA.rates ? { rates: oldA.rates, rateDate: oldA.rateDate } : date ? await valueFX(date) : {};
+        // Kayıtlar: değişenler güncellenir, yeniler eklenir, çıkarılanlar silinir (eki varsa buluttan da)
+        const existing = new Map(acqTx(fresh).map(t => [t.id, t])),
+          keep = new Set(),
+          records = [];
+        for (const [kind, rows] of [
+          ['payment', pay],
+          ['cost', cost],
+        ])
+          for (const r of rows) {
+            const prev = r.id && existing.get(r.id),
+              id = prev ? prev.id : uid();
+            keep.add(id);
+            const same = prev && prev.date === r.date && prev.amount === r.amount && prev.desc === (r.desc || prev.desc) && prev.acqPart === kind && (kind !== 'cost' || (prev.acqType || 'other') === (r.type || 'other'));
+            if (same) continue;
+            const rate = prev && prev.date === r.date && prev.rate ? { rate: prev.rate, source: prev.rateSource, rateDate: prev.rateDate } : await Rates.get(cur, r.date);
+            records.push({
+              ...(prev || {}),
+              id,
+              type: 'out',
+              propertyId: p.id,
+              currency: cur,
+              date: r.date,
+              category: kind === 'payment' ? 'Alış Ödemesi' : 'Alış Masrafı',
+              desc: r.desc || (kind === 'payment' ? (financed ? L('Peşinat', 'Deposit') : L('Alış ödemesi', 'Purchase payment')) : L('Alış masrafı', 'Purchase cost')),
+              amount: r.amount,
+              acqPart: kind,
+              ...(kind === 'cost' ? { acqType: r.type || 'other' } : {}),
+              pending: false,
+              rate: rate ? rate.rate : null,
+              rateSource: rate ? rate.source : '',
+              rateDate: rate ? rate.rateDate : '',
+              createdBy: prev?.createdBy || who(),
+              updatedAt: Date.now(),
+            });
+          }
+        for (const t of existing.values()) if (!keep.has(t.id)) records.push({ ...t, deleted: true, updatedAt: Date.now() });
         await save('props', {
-          ...propById(p.id),
-          cost: x.price,
-          bought: x.date,
-          acq: { ...x, rates: fx.rates || null, rateDate: fx.rateDate || '' },
+          ...fresh,
+          cost: price,
+          bought: date,
+          acq: { price, date, financed, note: mv('aNote').trim(), rates: fx.rates || null, rateDate: fx.rateDate || '' },
         });
+        if (records.length) await DB.insertAll('tx', records, { replace: true });
+        if (loanFilled) await loanApi.save();
+        await loadAll();
+        Sync.schedule();
         closeModal();
+        toast(L('Alış bilgileri kaydedildi', 'Purchase saved'));
         render();
       });
+      sum();
     },
   );
 }
-function acqRow(kind, x) {
-  const inp = (f, ph, type = 'text', w = '') =>
-    `<input class="inp" data-f="${f}" type="${type}" ${type === 'text' && f !== 'note' && f !== 'label' && f !== 'from' ? 'inputmode="decimal"' : ''} placeholder="${esc(ph)}" value="${esc(x[f] ?? '')}" ${w}>`;
-  const cols =
-    kind === 'deposits'
-      ? [inp('date', '', 'date'), inp('amount', L('Tutar', 'Amount')), inp('note', L('Not', 'Note'))]
-      : kind === 'fx'
-        ? [
-            inp('date', '', 'date'),
-            inp('from', L('Döviz (USD…)', 'Currency (USD…)')),
-            inp('amount', L('Tutar', 'Amount')),
-            inp('rate', L('Kur', 'Rate')),
-            inp('note', L('Not', 'Note')),
-          ]
-        : [
-            inp('label', L('Masraf (tapu harcı…)', 'Cost (stamp duty…)')),
-            inp('amount', L('Tutar', 'Amount')),
-          ];
-  return `<div class="acq-row acq-${kind}" data-id="${esc(x.id || '')}">${cols.join('')}<button type="button" class="btn small" data-delrow aria-label="${esc(L('Satırı sil', 'Remove row'))}">×</button></div>`;
-}
-
 function valueForm(p, old) {
   openModal(
     '<h3>' +

@@ -192,7 +192,7 @@ function loanView() {
           last = rows.filter(x => x.actual).at(-1),
           pct = Math.round((100 * a.length) / l.n);
         return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed ? mt('Arşiv|Archived') : loanModel(l) === 'annuity' ? mt('Sabit taksitli|Fixed instalment') + ' · ' + rateLabel(l, l.statedRate ?? l.rate) : mt('Değişken|Variable') + ' · ' + rateLabel(l, loanChanges(l).currentRate?.value ?? l.rate)}</span></div>
-   <small>${mt(loanModel(l) === 'annuity' ? 'Kalan anapara|Remaining principal' : 'Güncel tahmini borç|Estimated current debt')}</small><h2>${money(loanModel(l) === 'annuity' ? (rows.filter(x => x.date <= todayISO()).at(-1)?.contract ?? l.balance) : (z.snapshot?.balance ?? last?.balance ?? l.balance))}</h2>
+   <small>${mt(loanModel(l) === 'annuity' ? 'Kalan anapara|Remaining principal' : 'Güncel tahmini borç|Estimated current debt')}</small><h2>${money(loanDebt(l))}</h2>${fxSpan(loanDebt(l), p.currency, '', L('(bugünün kuruyla)', '(at today’s rate)'))}
    <progress value="${pct}" max="100"></progress><div class="spread">${a.length} / ${l.n} ${mt('onaylandı|confirmed')}<span>${pct}%</span></div></div>
    ${loanChangeSummary(p, l)}${!l.closed && next ? ms('Sıradaki açık taksit|Next open payment', `${fmtDate(next.scheduled || next.date)} · ${money(next.amount)}`) : ''}
    ${loanModel(l) === 'annuity' ? ms('Kalan taksit toplamı|Remaining instalments total', money(rows.filter(x => x.date > todayISO()).reduce((s, x) => s + x.amount, 0))) + ms('Ödenen / kalan taksit|Paid / remaining', rows.filter(x => x.date <= todayISO()).length + ' / ' + rows.filter(x => x.date > todayISO()).length) : ''}${ms('Kayıtlı faiz payı|Recorded interest portion', sum('interest')) + ms('Ödenen anapara|Principal paid', sum('principal')) + ms('Toplam ödeme|Payments', sum('amount')) + ms('Son vade|Last due', fmtDate(rows.at(-1)?.date || l.first)) + ms('Tahmini kalan borç · plan sonu|Projected residual', money(z.remaining)) + ms('Offset tasarrufu · tahmin|Estimated offset savings', money(z.saved))}
@@ -204,6 +204,7 @@ function loanView() {
     `<div class="card">${mb('add', '+ Mortgage', 'primary')}<p class="small muted">${mt('Karma kredi için iki ayrı bölüm ekleyin. Ödenen tutarlar yalnızca onaylı kayıtları içerir.|Use two loans for split rates. Paid totals only include confirmed entries.')}</p></div>`;
   mc('back', () => closeProperty());
   mc('add', () => loanEdit(p));
+  fillFx($('#view'));
   for (const l of loans) {
     if (ml('plan' + l.id)) mc('plan' + l.id, () => loanSchedule(p, l));
     mc('event' + l.id, () => loanEvents(p, l));
@@ -238,6 +239,23 @@ function periodsFor(balance, annual, payment, freq) {
   return Math.min(4000, Math.ceil(-Math.log(1 - (balance * r) / payment) / Math.log1p(r)));
 }
 /** Güncel borç: sabit taksitlide sözleşme anaparası, değişkende tahmini bakiye */
+/** Alış ekranındaki kısa kredi kartı: ilerleme, ödenen/kalan taksit, kalan borç üç para biriminde */
+function loanCardHTML(p, l) {
+  const z = plans.get(l.id);
+  if (!z || z.error) return `<div class="card mlcard"><strong>${esc(l.name)}</strong><p class="late small">${esc(z?.error || '')}</p></div>`;
+  const today = todayISO(p),
+    rows = z.rows,
+    annuity = loanModel(l) === 'annuity',
+    done = rows.filter(x => (x.scheduled || x.date) <= today).length,
+    total = annuity ? l.n : rows.length,
+    debt = loanDebt(l),
+    start = annuity ? l.balance : l.balance,
+    pct = annuity ? Math.round((100 * done) / Math.max(1, total)) : Math.max(0, Math.min(100, Math.round(100 * (1 - debt / Math.max(1, start)))));
+  return `<div class="card mlcard loan-mini"><div class="spread"><strong>${esc(l.name)}</strong><span class="small muted">${annuity ? mt('Sabit taksitli|Fixed instalment') : mt('Değişken|Variable')} · ${rateLabel(l, l.statedRate ?? l.rate)}</span></div>
+    <progress value="${pct}" max="100"></progress><div class="spread small"><span>${annuity ? `${done} / ${total} ${mt('taksit ödendi|instalments paid')} · ${total - done} ${mt('kaldı|left')}` : mt('Anapara ödenen|Principal repaid')}</span><span>%${pct}</span></div>
+    ${ms('Kalan borç (bugün kapatırsak)|Remaining debt (if closed today)', fmtMoney(debt, p.currency))}<div class="right">${fxSpan(debt, p.currency, '', L('(bugünün kuruyla)', '(at today’s rate)'))}</div>
+    ${annuity ? ms('Son taksit|Last instalment', fmtDate(rows.at(-1)?.date || l.first)) : ''}</div>`;
+}
 function loanDebt(l) {
   const z = plans.get(l.id);
   if (l.model === 'annuity' && z?.rows && !z.error) {
@@ -250,7 +268,10 @@ function loanDebt(l) {
 function loanModel(l) {
   return l.model || (l.method === 'daily' ? 'variable' : 'annuity');
 }
-function loanEdit(p, old) {
+/** Kredi formu. opts.mount verilirse form o kutunun içine çizilir (Alış ekranında gömülü);
+ *  kaydetme opts.onReady'e verilen save() ile yapılır. opts.prefill yeni kredide alanları doldurur. */
+function loanEdit(p, old, opts = {}) {
+  const embedded = !!opts.mount;
   const money = n => fmtMoney(n, p.currency),
     au = p.currency === 'AUD';
   let model = old ? loanModel(old) : au ? 'variable' : 'annuity';
@@ -280,10 +301,11 @@ function loanEdit(p, old) {
     v_maturity: o.maturity || '',
     track: o.track || (old ? '' : todayISO().slice(0, 8) + '01'),
     delay: o.delay ?? 3,
+    ...(!old && opts.prefill ? opts.prefill : {}),
   };
   const F = (k, label, type = 'number') => field(k, label, vals[k], type);
-  openModal(
-    `<div class="spread"><h3>${mt(old ? 'Krediyi düzenle|Edit loan' : 'Yeni kredi|New loan')} · ${esc(p.name)}</h3><span class="tag">${esc(p.currency)}</span></div><div class="mlform">
+  (embedded ? (html, fn) => ((opts.mount.innerHTML = html), fn(opts.mount)) : openModal)(
+    `${embedded ? '' : `<div class="spread"><h3>${mt(old ? 'Krediyi düzenle|Edit loan' : 'Yeni kredi|New loan')} · ${esc(p.name)}</h3><span class="tag">${esc(p.currency)}</span></div>`}<div class="mlform">
   <div class="seg" id="ml_model"><button type="button" data-model="annuity">${mt('Sabit taksitli|Fixed instalment')}</button><button type="button" data-model="variable">${mt('Değişken faizli|Variable rate')}</button></div>
   <p class="small muted" id="ml_modelhint"></p>
   ${F('name', 'Banka / kredi adı|Bank / loan name', 'text')}
@@ -304,7 +326,7 @@ function loanEdit(p, old) {
   <label class="mlcheck"><input id="ml_notify" type="checkbox" ${o.notify !== false ? 'checked' : ''}> ${mt('Ödenmediyse hatırlat|Remind if unpaid')}</label>
   ${old ? `<label class="mlcheck"><input id="ml_closed" type="checkbox" ${o.closed ? 'checked' : ''}> ${mt('Krediyi arşivle (kapandı / refinanse)|Archive loan (closed / refinanced)')}</label>` : ''}
   <div id="ml_preview" class="mlpreview" aria-live="polite"></div>
-  <div class="row formfoot">${old ? mb('del', 'Sil|Delete', 'danger') : ''}${mb('cancel', 'Vazgeç|Cancel') + mb('save', 'Kaydet|Save', 'primary')}</div></div>`,
+  ${embedded ? '' : `<div class="row formfoot">${old ? mb('del', 'Sil|Delete', 'danger') : ''}${mb('cancel', 'Vazgeç|Cancel') + mb('save', 'Kaydet|Save', 'primary')}</div>`}</div>`,
     root => {
       const num = k => {
         const v = mv(k).trim();
@@ -562,8 +584,8 @@ function loanEdit(p, old) {
         });
       }
       setModel(model);
-      mc('cancel', requestCloseModal);
-      if (old)
+      if (!embedded) mc('cancel', requestCloseModal);
+      if (old && !embedded)
         mc('del', async () => {
           if (
             paid(o).length &&
@@ -587,7 +609,7 @@ function loanEdit(p, old) {
           closeModal();
           render();
         });
-      mc('save', async () => {
+      const doSave = async () => {
         const a = build();
         M.check(a);
         M.plan(a, old ? paid(o) : []);
@@ -642,9 +664,12 @@ function loanEdit(p, old) {
           changes = [...final.values()];
         }
         await financeCommit({ ...a, updatedAt: Date.now() }, changes);
+        if (embedded) return a;
         closeModal();
         render();
-      });
+      };
+      if (!embedded) mc('save', doSave);
+      opts.onReady?.({ save: doSave, build, check: () => M.check(build()) });
     },
   );
 }

@@ -200,6 +200,7 @@ async function financeCommit(loan, records) {
     for (const r of records) tx.objectStore('tx').put(normalizeMoney('tx', r));
   });
   if (loan.deleted || records.some(r => r.deleted)) await purgeOrphanDocs();
+  FX.schedule();
   await loadAll();
   Sync.schedule();
   GoogleRem.schedule();

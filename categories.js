@@ -84,11 +84,22 @@ const Categories = (() => {
     {
       key: 'Emlak Vergisi',
       type: 'out',
+      group: 'tax',
       en: 'Property tax / council rates',
       uses: ALL,
       au: 'Council rates / Land tax',
       us: 'Line 16 · Taxes',
       tr: 'Emlak vergisi',
+    },
+    {
+      key: 'Gelir vergisi',
+      type: 'out',
+      en: 'Income tax (this property)',
+      uses: R,
+      group: 'tax',
+      au: 'Not a rental deduction (personal income tax)',
+      us: 'Not deductible on Schedule E',
+      tr: 'Kira geliri beyannamesiyle ödenen vergi',
     },
     {
       key: 'Aidat/HOA',
@@ -208,8 +219,29 @@ const Categories = (() => {
       tr: 'Maliyete eklenir / amortisman',
     },
     {
+      key: 'Alış Ödemesi',
+      type: 'out',
+      en: 'Purchase payment (deposit / price)',
+      uses: ALL,
+      group: 'acq',
+      au: 'Capital cost (CGT cost base)',
+      us: 'Basis (not deductible)',
+      tr: 'Maliyete eklenir',
+    },
+    {
+      key: 'Alış Masrafı',
+      type: 'out',
+      en: 'Purchase cost (stamp duty, legal, conveyancer…)',
+      uses: ALL,
+      group: 'acq',
+      au: 'Capital cost (CGT cost base)',
+      us: 'Basis (not deductible)',
+      tr: 'Maliyete eklenir',
+    },
+    {
       key: 'Tapu ve Harita',
       type: 'out',
+      group: 'acq',
       en: 'Title deed & survey',
       uses: ['own', 'land'],
       au: 'Capital cost (not deductible)',
@@ -241,5 +273,16 @@ const Categories = (() => {
     if (!c) return '';
     return { AU: c.au, US: c.us, TR: c.tr }[jurisdiction] || '';
   };
-  return { list, keys, label, line };
+  /** Kategori türü: income | opex (işletme gideri) | tax (vergi) | acq (alış) | loan (kredi) */
+  const LOAN = ['Kredi', 'Kredi Faizi', 'Kredi Anapara', 'Kredi Açılış Masrafı'];
+  const group = (key, type) => {
+    const c = find(key, type);
+    if (c?.group) return c.group;
+    if (type === 'in' || c?.type === 'in') return 'income';
+    if (LOAN.includes(key)) return 'loan';
+    return 'opex';
+  };
+  /** Alış kaydı mı (yıllık gelir-gider toplamlarına girmez, ayrı gösterilir) */
+  const isAcq = t => !!t && t.type === 'out' && (t.acqPart || group(t.category, 'out') === 'acq');
+  return { list, keys, label, line, group, isAcq };
 })();

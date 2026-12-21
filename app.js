@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.4';
+const APP_VERSION = '0.3.2';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -248,6 +248,7 @@ const DB = {
       await guardEntries(records);
     }
     await this.insertRaw(store, records, replace);
+    if (store === 'tx') FX.schedule();
     if (['tx', 'props', 'loans'].includes(store) && records.some(r => r.deleted || store === 'props'))
       await purgeOrphanDocs();
   },
@@ -283,6 +284,7 @@ async function save(storeName, obj) {
     Sync.schedule();
     GoogleRem.schedule();
   }
+  if (storeName === 'tx') FX.schedule();
   return obj;
 }
 const who = () => store('who') || (PCloud.conf.email ? PCloud.conf.email.split('@')[0] : 'Ben');
@@ -673,9 +675,13 @@ function txInPeriod(propId, period = S.period, withPending = false) {
   );
 }
 function sums(list) {
-  const s = { in: 0, out: 0, inA: 0, outA: 0, missingRate: 0 };
+  const s = { in: 0, out: 0, inA: 0, outA: 0, missingRate: 0, acq: 0 };
   for (const t of list) {
     if (t.amount === null || t.amount === undefined) continue;
+    if (Categories.isAcq(t)) {
+      s.acq = Money.add(s.acq, t.amount);
+      continue;
+    }
     s[t.type] = Money.add(s[t.type], t.amount);
     if (t.rate) s[t.type + 'A'] = Money.add(s[t.type + 'A'], t.amount * t.rate);
     else s.missingRate++;
@@ -773,7 +779,7 @@ function render() {
   cleanupCardDrag();
   const records = ['kayit', 'tekrar', 'ortak', ...SUB_VIEWS].includes(S.view);
   const inside =
-    (S.view === 'kayit' && S.propOpen) || ['tekrar', ...SUB_VIEWS].includes(S.view);
+    (S.view === 'kayit' && S.propOpen) || ['tekrar', 'amort', ...SUB_VIEWS].includes(S.view);
   document.documentElement.dataset.country = inside
     ? Countries.normalize(propById(S.propOpen || S.propId)?.country) || ''
     : S.view === 'vergi'
@@ -781,7 +787,7 @@ function render() {
       : '';
   $('#periodBtn').textContent = periodLabel(S.period) + (S.period.kind === 'fy' ? '' : '');
   $$('.tabbar button').forEach(b => {
-    const active = b.dataset.view === S.view || (records && b.dataset.view === 'kayit');
+    const active = b.dataset.view === S.view || (records && b.dataset.view === 'kayit') || (S.view === 'amort' && b.dataset.view === 'yatirim');
     b.classList.toggle('active', active);
     if (active) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -796,6 +802,8 @@ function render() {
     value: valueView,
     lease: leaseView,
     notlar: notesView,
+    yatirim: viewYatirim,
+    amort: viewAmort,
     mortgage: Loans.view,
     ozet: viewOzet,
     kayit: viewKayit,
@@ -888,9 +896,13 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 function ozSums(entries) {
-  const s = { in: 0, out: 0, inA: 0, outA: 0, missing: [], est: 0 };
+  const s = { in: 0, out: 0, inA: 0, outA: 0, missing: [], est: 0, acq: 0 };
   for (const e of entries) {
     if (e.amount == null) continue;
+    if (Categories.isAcq({ type: e.type, category: e.category, acqPart: e.t?.acqPart })) {
+      s.acq = Money.add(s.acq, e.amount);
+      continue;
+    }
     s[e.type] = Money.add(s[e.type], e.amount);
     if (e.aud == null) s.missing.push(e);
     else s[e.type + 'A'] = Money.add(s[e.type + 'A'], e.aud);
@@ -1280,7 +1292,7 @@ const Nav = {
     try {
       history.replaceState({ app: 1, base: true, depth: 0 }, '');
       history.pushState(
-        { app: 1, depth: 1, prop: null, view: [...SUB_VIEWS, 'tekrar'].includes(S.view) ? 'kayit' : S.view },
+        { app: 1, depth: 1, prop: null, view: [...SUB_VIEWS, 'tekrar'].includes(S.view) ? 'kayit' : S.view === 'amort' ? 'yatirim' : S.view },
         '',
       );
     } catch {}
@@ -1486,7 +1498,7 @@ function viewProperty() {
           <td class="num">${t.amount === null ? '<span class="tag warn">tutar yok</span>' : fmtMoney(t.amount, p.currency)}
           <div class="small muted">${t.rate ? (t.rateEst ? '≈ ' : '') + fmtMoney(t.amount * t.rate, 'AUD') : 'kur yok'}</div></td></tr>`;
   const table = type => {
-    const rows = list.filter(t => t.type === type);
+    const rows = list.filter(t => t.type === type && !Categories.isAcq(t));
     const s = sums(rows.filter(t => !t.pending));
     const pr = plannedRows(type);
     return `<div class="card sec-${type}"><h3>${type === 'in' ? 'GELİR' : 'GİDER'}</h3>
@@ -1502,11 +1514,12 @@ function viewProperty() {
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
       <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div>${propClockHTML(p)}</div>
-    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="openNotes" class="btn">${L('Notlar', 'Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
+    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="openAmort" class="btn">${L('Amortisman', 'Payback')}</button><button id="openNotes" class="btn">${L('Notlar', 'Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
     <div class="chips" id="monthChips">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${esc(mo.name)} ${mo.y}</h3>
 </div>
     <div class="grid two">${isRental(p) || list.some(t => t.type === 'in') || planned.some(x => x.r.type === 'in') ? table('in') : ''}${table('out')}</div>
+    ${(acqRows => (acqRows.length ? `<div class="card sec-acq"><h3>${L('ALIŞ', 'PURCHASE')} <span class="muted small">· ${L('yıllık gidere dahil değil', 'not in yearly expenses')}</span></h3><table class="ledger"><tbody>${acqRows.map(txRow).join('')}<tr class="total"><td>${L('TOPLAM', 'TOTAL')}</td><td class="num">${fmtMoney(Money.sum(acqRows, t => t.amount), p.currency)}</td></tr></tbody></table></div>` : ''))(list.filter(t => Categories.isAcq(t)))}
     ${depositMonthHTML(p, k)}
     ${planned.length || list.some(t => t.pending) ? `<p class="muted small">☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur.${Forecast.data ? ' ' + esc(Forecast.note()) + '.' : ''}</p>` : ''}
     ${(() => {
@@ -1559,6 +1572,7 @@ function viewProperty() {
   };
   $('#finance').onclick = () => openSub('value');
   $('#openNotes').onclick = () => openSub('notlar');
+  $('#openAmort').onclick = () => openAmort(p.id);
   if ($('#lease')) $('#lease').onclick = () => openSub('lease');
   $('#propertyEdit').onclick = () => propForm(p);
   $('#propertyDocs').onclick = () => propertyDocsView(p, documentDate);
@@ -3376,7 +3390,7 @@ async function syncWorkbooks(selectedPeriod) {
 }
 
 function viewAyar() {
-  $('#view').innerHTML = `<h2>Ayarlar</h2>
+  $('#view').innerHTML = `<div class="prop-head"><button class="back-btn" id="ayarBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>Ayarlar</h2>
     <div class="section-title">${L('Hesap ve eşitleme (pCloud)', 'Account and sync (pCloud)')}</div>
     <div class="card" id="pcCard">${pcloudCardHTML()}</div>
     <div class="section-title">${L('Genel', 'General')}</div>
@@ -3398,6 +3412,8 @@ function viewAyar() {
         <option value="en">English</option>
       </select></label>
     </div>
+    <div class="section-title">${L('Enflasyon ve altın', 'Inflation and gold')}</div>
+    <div class="card" id="extraCard">${extraDataCardHTML()}</div>
     <div class="section-title">Google hatırlatmaları</div>
     <div class="card" id="grCard">${googleCardHTML()}</div>
     <div class="section-title">Köprü ve kurlar</div>
@@ -3419,6 +3435,14 @@ function viewAyar() {
     toast(L('Saat dilimi kaydedildi', 'Time zone saved'));
   };
   AppIcons.bind($('.app-icon-card'));
+  $('#ayarBack').onclick = () => {
+    if (history.state?.app && (history.state.depth || 1) > 1) history.back();
+    else {
+      S.view = 'ozet';
+      Nav.replace();
+      render();
+    }
+  };
   $('#countryAccent').onchange = e => {
     store('countryAccent', e.target.checked);
     document.documentElement.dataset.countryAccent = e.target.checked ? 'on' : 'off';
@@ -3429,6 +3453,13 @@ function viewAyar() {
   $('#aLang').onchange = event => I18N.setLang(event.target.value);
   bindPcloudCard();
   bindGoogleCard();
+  bindExtraDataCard();
+  if (!ExtraData.manual)
+    ExtraData.load().then(() => {
+      if (S.view !== 'ayar' || !$('#extraCard')) return;
+      $('#extraCard').innerHTML = extraDataCardHTML();
+      bindExtraDataCard();
+    });
 
   $('#aRateSave').onclick = async () => {
     const v = $('#aRateEp').value.trim().replace(/\/+$/, '');
@@ -4635,6 +4666,7 @@ const Sync = {
           await syncBaseline(remote, true);
           for (const s of ['props', 'recurring', 'tx', 'docs', 'reminders', 'loans'])
             merged += await mergeRecords(s, remote[s]);
+          if (merged) FX.schedule();
           if (merged) {
             await loadAll();
             await migrateData();
@@ -4666,6 +4698,12 @@ const Sync = {
         break;
       }
       if (!committed) throw new Error('Başka bir cihaz veri dosyasını değiştirdi. Yeniden eşitle.');
+      step = 'Ek veri (enflasyon/altın)';
+      try {
+        if (await ExtraData.sync(vid)) changed = true;
+      } catch (e) {
+        console.warn(e);
+      }
       step = 'Excel arşivi';
       const workbooks = manual ? await syncWorkbooks(selectedPeriod) : 0;
       await weeklyBackup(false); // hata eşitlemeyi durdurmaz, kartta gösterilir
@@ -4708,8 +4746,14 @@ function refreshStatus(rerender = false) {
   const b = $('#syncNow');
   if (b) {
     b.disabled = Sync.busy;
-    b.textContent = Sync.busy ? 'Eşitleniyor…' : 'Eşitle';
-    b.title = Sync.statusText();
+    b.classList.toggle('spinning', !!Sync.busy);
+    b.title = Sync.busy ? 'Eşitleniyor…' : Sync.statusText();
+    b.setAttribute('aria-label', Sync.busy ? 'Eşitleniyor' : 'Eşitle');
+    const c = PCloud.conf,
+      err = !!(c.lastError || (Sync.docErrors || []).length);
+    $('.dot', b).hidden = !err;
+    const g = $('#openSettings .dot');
+    if (g) g.hidden = !(err || c.lastBackupError || (c.token && c.folderId === undefined));
   }
   if (Sync.busy || !$('#modal').classList.contains('hidden')) return;
   if (S.view === 'ayar') {
@@ -4880,6 +4924,7 @@ async function init() {
   await loadAll();
   const migrated = await migrateData();
   setTimeout(() => docsRelocationPrompt(), 1500);
+  FX.schedule(4000);
   if (migrated) setTimeout(() => toast(`${migrated} mülk yeni ülke kodlarına (US/TR/AU) taşındı`, 4000), 600);
   if (D.invalid?.length)
     setTimeout(
@@ -4888,6 +4933,15 @@ async function init() {
       1200,
     );
   buildPeriodSelect();
+  $('#openSettings').onclick = () => {
+    if (S.view === 'ayar') return;
+    closeModal();
+    S.view = 'ayar';
+    S.propOpen = null;
+    Nav.push();
+    render();
+    window.scrollTo(0, 0);
+  };
   $('#syncNow').onclick = () => {
     if (PCloud.connected() && PCloud.conf.folderId !== undefined) Sync.run(true);
     else {
@@ -4939,6 +4993,7 @@ async function init() {
     S.view = st.view || 'kayit';
     S.propOpen = st.prop && propById(st.prop) ? st.prop : null;
     if (!S.propOpen && SUB_VIEWS.includes(S.view)) S.view = 'kayit';
+    if (!S.propOpen && S.view === 'amort') S.view = 'yatirim';
     if (S.propOpen) S.propId = S.propOpen;
     render();
     window.scrollTo(0, 0);

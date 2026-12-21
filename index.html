@@ -25,7 +25,8 @@
   </div>
   <div class="topctl">
     <button type="button" id="periodBtn" class="periodsel" aria-label="Dönem" aria-haspopup="dialog"></button>
-    <button class="btn sync-control" id="syncNow" type="button">Eşitle</button>
+    <button class="btn sync-control icon-btn" id="syncNow" type="button" aria-label="Eşitle"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/></svg><span class="dot" hidden></span></button>
+    <button class="btn icon-btn" id="openSettings" type="button" aria-label="Ayarlar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span class="dot" hidden></span></button>
   </div>
 </header>
 
@@ -34,9 +35,9 @@
 <nav class="tabbar" aria-label="Ana menü">
   <button data-view="ozet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V5m5 10V8"/></svg><span>Özet</span></button>
   <button data-view="kayit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/></svg><span>Kayıtlar</span></button>
+  <button data-view="yatirim"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-4 3 3 7-7m0 0h-4m4 0v4"/></svg><span>Yatırım</span></button>
   <button data-view="hatirlat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15ZM10 20.5a2 2 0 0 0 4 0"/></svg><span>Hatırlatma</span></button>
   <button data-view="vergi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM9 10h6m-6 4h6m-6 3h4"/></svg><span>Vergi</span></button>
-  <button data-view="ayar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4"/></svg><span>Ayarlar</span></button>
 </nav>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
@@ -55,6 +56,6 @@
 <script src="categories.js"></script>
 <script src="i18n-en.js"></script>
 <script src="tax.js"></script>
-<script src="mortgage.js"></script><script src="loans.js"></script><script src="loan-match.js"></script><script src="finance.js"></script><script src="property-ledger.js"></script><script src="app-icons.js"></script><script src="property-delete.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="app.js"></script>
+<script src="mortgage.js"></script><script src="loans.js"></script><script src="loan-match.js"></script><script src="finance.js"></script><script src="property-ledger.js"></script><script src="app-icons.js"></script><script src="fx.js"></script><script src="property-delete.js"></script><script src="invest.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="app.js"></script>
 </body>
 </html>
