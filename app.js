@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.2';
+const APP_VERSION = '0.2.3';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -4400,18 +4400,24 @@ const Sync = {
         const id = await PCloud.findPath(path);
         if (id !== null && id !== PCloud.conf.folderId) {
           await PCloud.call('deletefolderrecursive', { folderid: id });
+          PCloud.goneFolders.add(id);
           n++;
-          // Boş kalan üst klasörler de (ör. "TR/Mersin/KİRALAMA" silinince boş kalan "TR/Mersin"); kökü ve dolu klasörü bırak
+          // Boş kalan üst klasörler de (ör. "TR/Mersin/KİRALAMA" silinince boş kalan "TR/Mersin").
+          // pCloud az önce silinen klasörü bir süre listede gösterebilir: onu saymıyoruz.
+          // Kök klasöre ve içinde başka bir şey olan klasöre dokunulmaz.
           const segs = path.split('/');
+          let gone = id;
           for (let i = segs.length - 1; i >= 1; i--) {
             const up = segs.slice(0, i).join('/');
             if (D.props.some(p => under(p.folder) || (p.folder || '').startsWith(up + '/')) || D.docs.some(d => (d.path || '').startsWith(up + '/'))) break;
             const upId = await PCloud.findPath(up);
             if (upId === null || upId === PCloud.conf.folderId) break;
             const meta = (await PCloud.call('listfolder', { folderid: upId })).metadata;
-            if (meta.contents?.length) break;
-            await PCloud.call('deletefolder', { folderid: upId });
-            delete PCloud._ids['/' + up];
+            if ((meta.contents || []).some(x => !(x.isfolder && (x.folderid === gone || PCloud.goneFolders.has(x.folderid))))) break;
+            await PCloud.call('deletefolderrecursive', { folderid: upId });
+            PCloud.goneFolders.add(upId);
+            for (const k of Object.keys(PCloud._ids)) if (k === '/' + up || k.startsWith('/' + up + '/')) delete PCloud._ids[k];
+            gone = upId;
           }
         }
         for (const k of Object.keys(PCloud._ids)) if (k === '/' + path || k.startsWith('/' + path + '/')) delete PCloud._ids[k];

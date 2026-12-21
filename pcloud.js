@@ -199,6 +199,8 @@
       return id;
     },
     /** "a/b/c" yolunun klasör id'si; klasör yoksa null (hiçbir şey oluşturmaz) */
+    /** Bu oturumda silinen klasörler: pCloud bir süre listede göstermeye devam edebilir */
+    goneFolders: new Set(),
     async findPath(rel) {
       const root = this.conf.folderId;
       if (root === undefined) throw new Error('pCloud klasörü seçilmedi');
@@ -210,8 +212,14 @@
           id = this._ids[acc];
           continue;
         }
-        const j = await this.call('listfolder', { folderid: id });
-        const f = (j.metadata.contents || []).find(x => x.isfolder && x.name === seg);
+        let j;
+        try {
+          j = await this.call('listfolder', { folderid: id });
+        } catch (e) {
+          if (e.code === 2005) return null; // klasör silinmiş (liste gecikmeli göstermiş olabilir)
+          throw e;
+        }
+        const f = (j.metadata.contents || []).find(x => x.isfolder && x.name === seg && !this.goneFolders.has(x.folderid));
         if (!f) return null;
         id = f.folderid;
         this._ids[acc] = id;
