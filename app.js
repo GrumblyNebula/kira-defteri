@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.3.2';
+const APP_VERSION = '0.3.3';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -1090,7 +1090,7 @@ function viewOzet() {
             await confirmTx(d.t, { silent: true });
             continue;
           }
-          const date = d.dueDate > todayISO(d.p) ? todayISO(d.p) : d.dueDate;
+          const date = d.dueDate > todayISO(d.p) ? todayISO(d.p) : tickDate(d.p, d.dueDate);
           const r = await Rates.get(d.p.currency, date);
           if (!r) noRate++;
           await save('tx', {
@@ -1189,11 +1189,17 @@ function drillDown(kind, entries, scopeName, proj) {
 }
 
 /** Onay bekleyen kaydı onayla: tarih = işaretlendiği gün, kur = o günün gerçek kuru */
+/** İşaretlenen kaydın tarihi: vadesi içinde bulunulan aydan önceyse vade tarihi (geçmişi giriyorsun),
+ *  bu ay ya da sonrasıysa işaretlenen gün (para bugün yattı). */
+function tickDate(p, due) {
+  const today = todayISO(p);
+  return due && Mortgage.valid(due) && due.slice(0, 7) < today.slice(0, 7) ? due : today;
+}
 async function confirmTx(t, { silent = false } = {}) {
   if (t?.loanId) return Loans.pay(t);
   const cur = await DB.get('tx', t.id);
   if (!cur) return;
-  const date = todayISO(propById(cur.propertyId));
+  const date = tickDate(propById(cur.propertyId), cur.date);
   const r = isManualRate(cur) ? null : await Rates.get(cur.currency, date);
   await save('tx', {
     ...cur,
@@ -1220,10 +1226,10 @@ async function confirmTx(t, { silent = false } = {}) {
     render();
   }
 }
-/** Planlı/bekleyen kalemi onayla: tarih = işaretlendiği gün, kur = o günün kuru */
+/** Planlı/bekleyen kalemi onayla: tarih = işaretlendiği gün (geçmiş aylarda vade günü), kur = o günün kuru */
 async function confirmPlanned(x) {
-  const date = todayISO(x.p);
-  if (x.r.leaseId && x.dueDate > date) {
+  const date = tickDate(x.p, x.dueDate);
+  if (x.r.leaseId && x.dueDate > todayISO(x.p)) {
     toast(L('Bu kira henüz vadeye gelmedi.', 'Rent is not due yet.'));
     render();
     return;
