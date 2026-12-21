@@ -198,6 +198,26 @@
       }
       return id;
     },
+    /** "a/b/c" yolunun klasör id'si; klasör yoksa null (hiçbir şey oluşturmaz) */
+    async findPath(rel) {
+      const root = this.conf.folderId;
+      if (root === undefined) throw new Error('pCloud klasörü seçilmedi');
+      let id = root,
+        acc = '';
+      for (const seg of rel.split('/').filter(Boolean)) {
+        acc += '/' + seg;
+        if (this._ids[acc]) {
+          id = this._ids[acc];
+          continue;
+        }
+        const j = await this.call('listfolder', { folderid: id });
+        const f = (j.metadata.contents || []).find(x => x.isfolder && x.name === seg);
+        if (!f) return null;
+        id = f.folderid;
+        this._ids[acc] = id;
+      }
+      return id;
+    },
     async findFile(folderid, name) {
       const j = await this.call('listfolder', { folderid });
       return (j.metadata.contents || []).find(x => !x.isfolder && x.name === name) || null;

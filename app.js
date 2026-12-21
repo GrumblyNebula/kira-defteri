@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.1';
+const APP_VERSION = '0.2.2';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -28,7 +28,10 @@ const DOC_DIRS = {
   contract: 'Sözleşmeler',
   tenant: 'Kiracı Bilgileri',
   purchase: 'Alış ve Tapu',
+  note: 'Notlar',
 };
+/** Mülk içi alt ekranlar (geri tuşu bunlardan mülk sayfasına döner) */
+const SUB_VIEWS = ['mortgage', 'value', 'lease', 'notlar'];
 const DOC_OLD_DIRS = ['Masraf Belgeleri', 'Kiracı Bilgileri ve Sözleşmeler'];
 const DOC_EXPENSE_DIR = DOC_DIRS.expense;
 const DOC_CONTRACT_DIR = DOC_DIRS.contract;
@@ -154,6 +157,11 @@ const DB = {
       records.forEach(r => normalizeMoney(store, r));
       await guardEntries(records);
     }
+    await this.insertRaw(store, records, replace);
+    if (['tx', 'props', 'loans'].includes(store) && records.some(r => r.deleted || store === 'props'))
+      await purgeOrphanDocs();
+  },
+  insertRaw(store, records, replace) {
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(store, 'readwrite');
       tx.oncomplete = resolve;
@@ -178,6 +186,8 @@ async function save(storeName, obj) {
   obj.updatedAt = Date.now();
   normalizeMoney(storeName, obj);
   await DB.put(storeName, obj);
+  if (storeName === 'props' || (obj.deleted && !['docs', 'rates', 'meta'].includes(storeName)))
+    await purgeOrphanDocs();
   await loadAll();
   if (storeName !== 'rates') {
     Sync.schedule();
@@ -671,9 +681,9 @@ async function deliver(blob, filename) {
 function render() {
   document.documentElement.dataset.countryAccent = store('countryAccent') === false ? 'off' : 'on';
   cleanupCardDrag();
-  const records = ['kayit', 'tekrar', 'ortak', 'mortgage', 'value', 'lease'].includes(S.view);
+  const records = ['kayit', 'tekrar', 'ortak', ...SUB_VIEWS].includes(S.view);
   const inside =
-    (S.view === 'kayit' && S.propOpen) || ['tekrar', 'mortgage', 'value', 'lease'].includes(S.view);
+    (S.view === 'kayit' && S.propOpen) || ['tekrar', ...SUB_VIEWS].includes(S.view);
   document.documentElement.dataset.country = inside
     ? Countries.normalize(propById(S.propOpen || S.propId)?.country) || ''
     : S.view === 'vergi'
@@ -695,6 +705,7 @@ function render() {
   ({
     value: valueView,
     lease: leaseView,
+    notlar: notesView,
     mortgage: Loans.view,
     ozet: viewOzet,
     kayit: viewKayit,
@@ -923,8 +934,7 @@ function viewOzet() {
             .join('')
         : '<div class="card"><div class="empty" style="padding:12px">Bekleyen kayıt yok 👍</div></div>'
     }
-    <div class="section-title spread"><span>Yaklaşan hatırlatmalar</span><button class="btn small" id="remAll">Tümü</button></div>
-    ${remindersCardHTML()}
+    ${ozetNotesHTML()}
     <div class="section-title">Mülkler</div>
     <div class="list">${byUse(D.props).map(card).join('')}</div>
     <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
@@ -1017,9 +1027,8 @@ function viewOzet() {
     S.view = 'hatirlat';
     render();
   };
-  $$('[data-rem]').forEach(
-    x => (x.onclick = () => reminderForm(D.reminders.find(r => r.id === x.dataset.rem))),
-  );
+  $$('[data-rem]').forEach(x => (x.onclick = () => openReminder(x.dataset.rem)));
+  bindOzetNotes();
   AppIcons.bindFirstRun();
 }
 
@@ -1181,7 +1190,7 @@ const Nav = {
     try {
       history.replaceState({ app: 1, base: true, depth: 0 }, '');
       history.pushState(
-        { app: 1, depth: 1, prop: null, view: ['mortgage', 'value', 'lease', 'tekrar'].includes(S.view) ? 'kayit' : S.view },
+        { app: 1, depth: 1, prop: null, view: [...SUB_VIEWS, 'tekrar'].includes(S.view) ? 'kayit' : S.view },
         '',
       );
     } catch {}
@@ -1232,7 +1241,7 @@ function closeProperty() {
     history.back();
     return;
   }
-  if (['mortgage', 'value', 'lease'].includes(S.view)) {
+  if (SUB_VIEWS.includes(S.view)) {
     S.view = 'kayit';
     Nav.replace();
     render();
@@ -1403,16 +1412,18 @@ function viewProperty() {
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
       <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div></div>
-    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
+    <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="openNotes" class="btn">${L('Notlar', 'Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
     <div class="chips" id="monthChips">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${esc(mo.name)} ${mo.y}</h3>
 </div>
     <div class="grid two">${isRental(p) || list.some(t => t.type === 'in') || planned.some(x => x.r.type === 'in') ? table('in') : ''}${table('out')}</div>
+    ${depositMonthHTML(p, k)}
     ${planned.length || list.some(t => t.pending) ? `<p class="muted small">☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur.${Forecast.data ? ' ' + esc(Forecast.note()) + '.' : ''}</p>` : ''}
     ${(() => {
       const documents = D.docs.filter(
         doc =>
           !doc.tenantId &&
+          !doc.noteId &&
           doc.propertyId === p.id &&
           (doc.date?.startsWith(k) ||
             doc.path?.startsWith(`${p.folder}/${mo.y}/${DOC_DIRS.expense}/${pad(mo.m)}`) ||
@@ -1431,6 +1442,7 @@ function viewProperty() {
     <button class="fab" id="fab" aria-label="Kayıt ekle">+</button>`;
   const documentDate = todayISO().startsWith(k) ? todayISO() : `${k}-01`;
   $('#backRoot').onclick = closeProperty;
+  bindDepositMonth(p);
   $('#mortgage').onclick = () => {
     S.view = 'mortgage';
     Nav.push();
@@ -1438,6 +1450,7 @@ function viewProperty() {
     window.scrollTo(0, 0);
   };
   $('#finance').onclick = () => openSub('value');
+  $('#openNotes').onclick = () => openSub('notlar');
   if ($('#lease')) $('#lease').onclick = () => openSub('lease');
   $('#propertyEdit').onclick = () => propForm(p);
   $('#propertyDocs').onclick = () => propertyDocsView(p, documentDate);
@@ -1653,6 +1666,7 @@ function docPath(p, date, kind = 'expense', tenantName = '') {
   const y = (date || todayISO()).slice(0, 4),
     m = (date || todayISO()).slice(5, 7);
   if (kind === 'purchase') return `${p.folder}/${DOC_DIRS.purchase}`;
+  if (kind === 'note') return `${p.folder}/${y}/${DOC_DIRS.note}`;
   if (kind === 'contract') return `${p.folder}/${y}/${DOC_DIRS.contract}`;
   if (kind === 'tenant')
     return `${p.folder}/${y}/${DOC_DIRS.tenant}/${safeName(tenantName) || L('Kiracı', 'Tenant')}`;
@@ -2312,10 +2326,63 @@ function docMenu(doc) {
 async function deleteDoc(id) {
   const d = await DB.get('docs', id);
   if (!d || d.deleted) return;
+  markDocDeleted(d);
+  await save('docs', d);
+}
+function markDocDeleted(d) {
   d.blob = null;
   d.deleted = true;
-  if (d.cloudFileId && d.status === 'cloud') d.cloudOp = 'delete';
-  await save('docs', d);
+  if (d.cloudFileId && ['cloud', 'done'].includes(d.status)) d.cloudOp = 'delete';
+  d.updatedAt = Date.now();
+  return d;
+}
+/** Sahibi silinmiş belgeleri sil (pCloud'dan da, sıradaki eşitlemede).
+ *  Sahip: kayıt (tx), not, mülk. Ortak gider belgesi grubun bütün kayıtları silinince gider.
+ *  Yalnızca silinmiş olarak işaretli (mezar taşı olan) sahiplere bakar; bilinmeyen sahip belgeyi sildirmez. */
+let purgingDocs = false;
+async function purgeOrphanDocs() {
+  if (purgingDocs || !DB.db) return 0;
+  purgingDocs = true;
+  try {
+    const docs = (await DB.all('docs')).filter(d => !d.deleted);
+    if (!docs.length) return 0;
+    const txs = await DB.all('tx'),
+      props = new Map((await DB.all('props')).map(p => [p.id, p])),
+      txById = new Map(txs.map(t => [t.id, t])),
+      sharedLive = new Map();
+    for (const t of txs) if (t.sharedId && !t.deleted && !sharedLive.has(t.sharedId)) sharedLive.set(t.sharedId, t);
+    let n = 0;
+    for (const d of docs) {
+      let orphan = false;
+      if (d.sharedId) {
+        const live = sharedLive.get(d.sharedId);
+        if (!live) orphan = txs.some(t => t.sharedId === d.sharedId);
+        else if (txById.get(d.txId)?.deleted) {
+          d.txId = live.id;
+          d.propertyId = live.propertyId;
+          d.updatedAt = Date.now();
+          await DB.put('docs', d);
+        }
+      } else {
+        const p = props.get(d.propertyId);
+        orphan =
+          !!p?.deleted ||
+          !!(d.txId && txById.get(d.txId)?.deleted) ||
+          !!(d.noteId && (p?.notes || []).some(x => x.id === d.noteId && x.deleted));
+      }
+      if (orphan) {
+        await DB.put('docs', markDocDeleted(d));
+        n++;
+      }
+    }
+    if (n) {
+      await loadAll();
+      Sync.schedule();
+    }
+    return n;
+  } finally {
+    purgingDocs = false;
+  }
 }
 
 /** Sözleşme belgelerini kapsayan kiracılıkla eşleştir; eşleşmeyen sözleşme kiracısız kalır. */
@@ -3622,20 +3689,7 @@ function propForm(init = {}) {
           render();
         };
       if (isEdit)
-        $('#pDel', el).onclick = async () => {
-          if (used) return toast('Bu mülkün kayıtları var; önce onları sil.');
-          const recs = D.recurring.filter(r => r.propertyId === p.id);
-          if (
-            !(await confirmBox(
-              `${p.name} silinsin mi?${recs.length ? ` (${recs.length} tekrarlayan kalem de silinir)` : ''}`,
-            ))
-          )
-            return;
-          for (const r of recs) await softDelete('recurring', { ...r });
-          await softDelete('props', { ...p });
-          if (S.propId === p.id) S.propId = null;
-          render();
-        };
+        $('#pDel', el).onclick = () => propertyDeleteDialog(p);
     },
   );
 }
@@ -3880,6 +3934,20 @@ function computeReminders(today = todayISO(), days = 60) {
       }
     }
   }
+  // Planlı depozito taksitleri: vadeden 3 gün sonra hâlâ alınmadıysa (tutar yazılmaz)
+  for (const p of D.props) {
+    if (p.archived) continue;
+    for (const { x } of depositItems(p)) {
+      if (!x.planned) continue;
+      const tarih = addDays(x.date, 3);
+      if (tarih < today || tarih > end) continue;
+      out.push({
+        id: `dep:${x.id}`,
+        tarih,
+        metin: L(`${p.name}: depozito taksiti alınmadı (vadesi ${fmtDate(x.date)})`, `${p.name}: deposit instalment not received (due ${fmtDate(x.date)})`),
+      });
+    }
+  }
   return out.sort((a, b) => a.tarih.localeCompare(b.tarih) || a.metin.localeCompare(b.metin, 'tr'));
 }
 
@@ -3929,9 +3997,7 @@ function viewHatirlat() {
       S.view = 'ayar';
       render();
     });
-  $$('[data-rem]').forEach(
-    x => (x.onclick = () => reminderForm(D.reminders.find(r => r.id === x.dataset.rem))),
-  );
+  $$('[data-rem]').forEach(x => (x.onclick = () => openReminder(x.dataset.rem)));
 }
 
 function reminderForm(init = {}) {
@@ -4270,14 +4336,34 @@ const Sync = {
         } catch (e) {
           if (!(e.code === 2009 || e.code === 2002)) throw e;
         } // dosya yok: zaten silinmiş/taşınmış
+        if (d.cloudOp === 'delete') {
+          // Dosya, belgenin bilinen klasörlerinden birindeyse silinir (taşıma yarım kaldıysa eski yerinde de olabilir)
+          if (parent !== null) {
+            let match = null;
+            for (const path of [d.path, d.cloudFromPath].filter(Boolean)) {
+              const id = await PCloud.findPath(path);
+              if (id !== null && id === parent) match = id;
+            }
+            if (match === null) {
+              (this.docErrors ||= []).push(
+                L(`${d.filename}: pCloud'da beklenen klasörde değil, silinmedi`, `${d.filename}: not in the expected pCloud folder, not deleted`),
+              );
+            } else {
+              await PCloud.remove(d.cloudFileId);
+              n++;
+              await this.cleanupFolder(match).catch(() => {});
+            }
+          }
+          delete d.cloudOp;
+          delete d.cloudFromPath;
+          d.updatedAt = Date.now();
+          await DB.put('docs', d);
+          continue;
+        }
         const expected =
-          parent === null
-            ? null
-            : await PCloud.ensurePath(d.cloudOp === 'move' ? d.cloudFromPath || d.path : d.path);
+          parent === null ? null : await PCloud.ensurePath(d.cloudFromPath || d.path);
         if (parent !== null && parent === expected) {
-          if (d.cloudOp === 'delete') await PCloud.remove(d.cloudFileId);
-          else
-            await PCloud.call('renamefile', {
+          await PCloud.call('renamefile', {
               fileid: d.cloudFileId,
               tofolderid: await PCloud.ensurePath(d.path),
             });
@@ -4295,6 +4381,46 @@ const Sync = {
       }
     }
     if (n) await loadAll();
+    return n;
+  },
+  /** Tamamen silinen mülklerin pCloud klasörü: içindekilerle birlikte silinir.
+   *  Aynı klasörü (ya da alt/üst klasörünü) kullanan yaşayan bir mülk veya belge varsa klasöre dokunulmaz;
+   *  o durumda silinen belgelerin dosyaları zaten tek tek silinmiştir. */
+  async folderOps() {
+    const m = await DB.get('meta', 'cloudFolderOps');
+    if (!m?.list?.length) return 0;
+    const left = [];
+    let n = 0;
+    for (const op of m.list) {
+      const path = String(op.path || '').replace(/^\/+|\/+$/g, '');
+      if (!path || path.split('/').some(x => !x || x === '.' || x === '..')) continue;
+      const under = x => !!x && (x === path || x.startsWith(path + '/') || path.startsWith(x + '/'));
+      if (D.props.some(p => under(p.folder)) || D.docs.some(d => under(d.path))) continue;
+      try {
+        const id = await PCloud.findPath(path);
+        if (id !== null && id !== PCloud.conf.folderId) {
+          await PCloud.call('deletefolderrecursive', { folderid: id });
+          n++;
+          // Boş kalan üst klasörler de (ör. "TR/Mersin/KİRALAMA" silinince boş kalan "TR/Mersin"); kökü ve dolu klasörü bırak
+          const segs = path.split('/');
+          for (let i = segs.length - 1; i >= 1; i--) {
+            const up = segs.slice(0, i).join('/');
+            if (D.props.some(p => under(p.folder) || (p.folder || '').startsWith(up + '/')) || D.docs.some(d => (d.path || '').startsWith(up + '/'))) break;
+            const upId = await PCloud.findPath(up);
+            if (upId === null || upId === PCloud.conf.folderId) break;
+            const meta = (await PCloud.call('listfolder', { folderid: upId })).metadata;
+            if (meta.contents?.length) break;
+            await PCloud.call('deletefolder', { folderid: upId });
+            delete PCloud._ids['/' + up];
+          }
+        }
+        for (const k of Object.keys(PCloud._ids)) if (k === '/' + path || k.startsWith('/' + path + '/')) delete PCloud._ids[k];
+      } catch (e) {
+        left.push(op);
+        (this.docErrors ||= []).push(`${path} (${e.message})`);
+      }
+    }
+    await DB.put('meta', { id: 'cloudFolderOps', list: left });
     return n;
   },
   async uploadDocs() {
@@ -4357,7 +4483,9 @@ const Sync = {
       const docs = await this.uploadDocs();
       if (docs || (this.docErrors || []).length) changed = true;
       step = 'Belge silme/taşıma';
+      if (await purgeOrphanDocs()) changed = true;
       if (await this.cloudOps()) changed = true;
+      if (await this.folderOps()) changed = true;
       for (let attempt = 0; attempt < 3; attempt++) {
         step = 'Veri dosyasını bulma';
         const before = await PCloud.findFile(vid, PCloud.DATA_FILE);
@@ -4675,7 +4803,7 @@ async function init() {
     if (!st?.app || st.base) {
       // Yığının dibi: uygulamadan çıkma, bulunduğun sekmenin köküne dön
       S.propOpen = null;
-      if (['mortgage', 'value', 'lease'].includes(S.view)) S.view = 'kayit';
+      if (SUB_VIEWS.includes(S.view)) S.view = 'kayit';
       try {
         history.pushState({ app: 1, depth: 1, view: S.view, prop: null }, '');
       } catch {}
@@ -4685,7 +4813,7 @@ async function init() {
     }
     S.view = st.view || 'kayit';
     S.propOpen = st.prop && propById(st.prop) ? st.prop : null;
-    if (!S.propOpen && ['mortgage', 'value', 'lease'].includes(S.view)) S.view = 'kayit';
+    if (!S.propOpen && SUB_VIEWS.includes(S.view)) S.view = 'kayit';
     if (S.propOpen) S.propId = S.propOpen;
     render();
     window.scrollTo(0, 0);
