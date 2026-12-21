@@ -178,10 +178,11 @@ function noteForm(p0, old = null, { choose = false } = {}) {
     }</div>
     <label class="fld"><span>${L('Dosya ekle (PDF / fotoğraf)', 'Add file (PDF / photo)')}</span><input class="inp" type="file" id="nFiles" multiple accept="application/pdf,image/*"></label>
     <p class="small muted">${L('Şifre gibi bilgileri nota yazma: notlar pCloud\'a eşitlenir.', 'Do not store passwords in notes: notes sync to pCloud.')}</p>
-    <div class="row formfoot">${old ? `<button class="btn danger" id="nDel">${L('Sil', 'Delete')}</button>` : ''}<button class="btn" id="nNo">${L('Vazgeç', 'Cancel')}</button><button class="btn primary" id="nSave">${L('Kaydet', 'Save')}</button></div>
+    <div class="row formfoot">${old ? `<button class="btn danger" id="nDel">${L('Sil', 'Delete')}</button><button class="btn" id="nCal">📅 ${L('Takvime ekle', 'Add to calendar')}</button>` : ''}<button class="btn" id="nNo">${L('Vazgeç', 'Cancel')}</button><button class="btn primary" id="nSave">${L('Kaydet', 'Save')}</button></div>
     </div>`,
     el => {
       $('#nNo', el).onclick = closeModal;
+      $('#nCal', el) && ($('#nCal', el).onclick = () => calendarDialog(noteEvent(p0, old)));
       $('#nRem', el).onchange = e => ($('#nRemBox', el).hidden = !e.target.checked);
       $$('[data-ndopen]', el).forEach(
         b =>

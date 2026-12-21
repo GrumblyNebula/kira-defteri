@@ -736,7 +736,19 @@ function leaseView() {
               esc(c.tenantId) +
               '">' +
               L('Depozito', 'Deposit') +
-              '</button></div></div>'
+              '</button></div><div class="row cal-row"><span class="small muted">📅 ' +
+              L('Takvime ekle', 'Add to calendar') +
+              ':</span><button class="btn small" data-calsign="' +
+              esc(c.id) +
+              '">' +
+              (leaseIsRenewal(p, c) ? L('Yenileme', 'Renewal') : L('Kontrat', 'Lease')) +
+              '</button>' +
+              (leaseEnd(c) !== '9999-12-31' ? '<button class="btn small" data-calend="' + esc(c.id) + '">' + L('Bitiş', 'End') + '</button>' : '') +
+              (c.rents || [])
+                .slice(1)
+                .map(r => '<button class="btn small" data-calraise="' + esc(c.id) + '|' + esc(r.date) + '">' + L('Artış', 'Increase') + ' ' + fmtDate(r.date) + '</button>')
+                .join('') +
+              '</div></div>'
             );
           })
           .join('')
@@ -751,6 +763,16 @@ function leaseView() {
     '</button><div id="leaseTimelineBody"></div>';
   $('#subBack').onclick = subBack;
   $('#leaseAdd').onclick = () => leaseForm(p);
+  const leaseById = id => leaseData(propById(p.id)).leases.find(c => c.id === id);
+  $$('[data-calsign]').forEach(b => (b.onclick = () => calendarDialog(leaseSignEvent(propById(p.id), leaseById(b.dataset.calsign)))));
+  $$('[data-calend]').forEach(b => (b.onclick = () => calendarDialog(leaseEndEvent(propById(p.id), leaseById(b.dataset.calend)))));
+  $$('[data-calraise]').forEach(b => {
+    const [cid, date] = b.dataset.calraise.split('|');
+    b.onclick = () => {
+      const c = leaseById(cid);
+      calendarDialog(leaseRaiseEvent(propById(p.id), c, c.rents.find(r => r.date === date)));
+    };
+  });
   $$('[data-lease]').forEach(
     b =>
       (b.onclick = () =>
@@ -863,12 +885,20 @@ function leaseForm(p, old) {
     ...d.tenants.map(t => [t.id, t.name]),
   ]);
   const rents = old?.rents?.length ? old.rents : [{ date: c.from, amount: '' }];
+  const signTZ = validTZ(c.signedTZ) ? c.signedTZ : propTZ(p),
+    signAt = c.signedAt ? new Date(c.signedAt) : old ? null : new Date(),
+    signed = { tz: signTZ, date: signAt ? zoneDate(signTZ, signAt) : '', time: signAt ? zoneTime(signTZ, signAt) : '' };
   openModal(
     '<h3>' +
       L(old ? 'Sözleşmeyi düzenle' : 'Yeni sözleşme', old ? 'Edit lease' : 'New lease') +
       '</h3><div class="mlform">' +
       field('tenantId', 'Kiracı|Tenant', c.tenantId, tenantChoices) +
       field('tenantName', 'Yeni kiracı adı|New tenant name', '', 'text') +
+      '<div id="tnExtra"></div><button class="btn small" id="tnAdd" type="button">+ ' + L('Kiracı ekle', 'Add tenant') + '</button>' +
+      '<div class="fields2">' +
+      field('signedDate', 'İmza tarihi · isteğe bağlı|Signed on · optional', signed.date, 'date') +
+      '<label class="fld"><span>' + L('İmza saati', 'Signed at') + '</span><input id="ml_signedTime" class="inp" type="time" value="' + esc(signed.time) + '"></label></div>' +
+      '<label class="fld"><span>' + L('İmza saatinin dilimi', 'Time zone of signing time') + '</span><select class="sel" id="ml_signedTZ">' + tzOptions(signed.tz) + '</select></label>' +
       '<div class="fields2">' +
       field('from', 'Başlangıç|Start', c.from, 'date') +
       field('to', 'Bitiş · isteğe bağlı|End · optional', c.to, 'date') +
@@ -969,7 +999,21 @@ function leaseForm(p, old) {
           if (!$('.rent-date', f).value) $('.rent-date', f).value = mv('from');
           if (!mv('day') && r.day) ml('day').value = r.day;
         });
-      const show = () => (ml('tenantName').closest('label').hidden = !!mv('tenantId'));
+      const show = () => {
+        const nw = !mv('tenantId');
+        ml('tenantName').closest('label').hidden = !nw;
+        $('#tnExtra').hidden = !nw;
+        $('#tnAdd').hidden = !nw;
+      };
+      $('#tnAdd').onclick = () => {
+        const lab = document.createElement('label');
+        lab.className = 'fld';
+        lab.innerHTML =
+          '<span>' + L(`${$$('.tn-extra').length + 2}. kiracı adı`, `Tenant ${$$('.tn-extra').length + 2} name`) + '</span><div class="row"><input class="inp tn-extra" type="text" autocomplete="off"><button class="btn small" type="button" aria-label="' + L('Kaldır', 'Remove') + '">×</button></div>';
+        $('#tnExtra').append(lab);
+        $('button', lab).onclick = () => lab.remove();
+        $('input', lab).focus();
+      };
       ml('tenantId').onchange = show;
       show();
       mc('exit', requestCloseModal);
@@ -984,6 +1028,14 @@ function leaseForm(p, old) {
           auto = $('#leaseAuto').checked;
         const fail = (tr, en) => {
           throw Error(L(tr, en));
+        };
+        const signedFields = () => {
+          const sd = mv('signedDate'),
+            st = $('#ml_signedTime').value,
+            tz = $('#ml_signedTZ').value;
+          if (!sd) return { signedAt: '', signedTZ: '' };
+          if (!Mortgage.valid(sd)) fail('İmza tarihini kontrol edin.', 'Check the signing date.');
+          return { signedAt: zonedToDate(sd, st || '12:00', tz).toISOString(), signedTZ: tz, signedTimeKnown: !!st };
         };
         if (!mv('tenantId') && !name) fail('Kiracı adını yazın.', 'Enter the tenant name.');
         if (!Mortgage.valid(from)) fail('Başlangıç tarihini seçin.', 'Pick the start date.');
@@ -1037,6 +1089,7 @@ function leaseForm(p, old) {
           rents,
           recId,
           auto,
+          ...signedFields(),
         };
         // Önceden başlamış ve hâlâ açık sözleşme yeni sözleşmeden bir gün önce kapanır
         let closing = [];
@@ -1088,7 +1141,11 @@ function leaseForm(p, old) {
               'Lease overlaps a locked tax period. Unlock it first.',
             ),
           );
-        const tenants = mv('tenantId') ? ds.tenants : [...ds.tenants, { id, name, fields: [], deposits: [] }];
+        const extra = $$('.tn-extra').map(x => x.value.trim().replace(/\s+/g, ' ')).filter(Boolean),
+          people = [{ id, name, fields: [] }, ...extra.map(n => ({ id: uid(), name: n, fields: [] }))];
+        const tenants = mv('tenantId')
+          ? ds.tenants
+          : [...ds.tenants, { id, name: joinTenantNames(people), fields: [], deposits: [], ...(extra.length ? { people } : {}) }];
         const leases = [
             ...ds.leases.filter(x => x.id !== c.id).map(x => closing.find(y => y.id === x.id) || x),
             next,
@@ -1155,67 +1212,85 @@ async function propertyCommit(p, records = []) {
   Sync.schedule();
   GoogleRem.schedule();
 }
+/** Kiracının kişileri: birden fazla kişi aynı sözleşmede olabilir (eski kayıtlarda tek kişi) */
+function tenantPeople(t) {
+  if (!t) return [];
+  return Array.isArray(t.people) && t.people.length ? t.people : [{ id: t.id, name: t.name, fields: t.fields || [] }];
+}
+const joinTenantNames = people => people.map(x => x.name.trim()).filter(Boolean).join(' & ');
 function tenantForm(p, t) {
   if (!t) return;
+  const people = tenantPeople(t);
   openModal(
     '<h3>' +
       L('Kiracı bilgileri', 'Tenant details') +
-      '</h3><div class="mlform">' +
-      field('tenantEdit', 'Kiracı adı|Tenant name', t.name, 'text') +
+      '</h3><div class="mlform"><div id="tpList"></div><button id="tpAdd" class="btn block">+ ' +
+      L('Kiracı ekle', 'Add tenant') +
+      '</button>' +
       '<label class="fld"><span>' + L('Not (ör. pet deposit ayrı, depozito 3 taksit)', 'Note (e.g. separate pet deposit)') + '</span><textarea class="inp" id="ml_tenantNote" rows="3" maxlength="3000">' + esc(t.note || '') + '</textarea></label>' +
-      '<div id="tenantFields"></div><button id="fieldAdd" class="btn block">+ ' +
-      L('Alan ekle', 'Add field') +
-      '</button><div class="row formfoot">' +
+      '<div class="row formfoot">' +
       mb('exit', 'Vazgeç|Cancel') +
       mb('ok', 'Kaydet|Save', 'primary') +
       '</div></div>',
     () => {
-      function append(f = { name: '', value: '' }) {
+      const fieldRow = (box, f = { name: '', value: '' }) => {
         const el = document.createElement('div');
         el.className = 'custom-field';
         el.innerHTML =
-          '<input class="inp custom-key" placeholder="' +
-          L('Alan adı', 'Field name') +
-          '" aria-label="' +
-          L('Alan adı', 'Field name') +
-          '" value="' +
-          esc(f.name) +
-          '"><input class="inp custom-value" placeholder="' +
-          L('Bilgi', 'Value') +
-          '" aria-label="' +
-          L('Bilgi', 'Value') +
-          '" value="' +
-          esc(f.value) +
-          '"><button class="btn small" aria-label="' +
-          L('Kaldır', 'Remove') +
-          '">×</button>';
-        $('#tenantFields').append(el);
+          '<input class="inp custom-key" placeholder="' + L('Alan adı (ör. Telefon)', 'Field (e.g. Phone)') + '" aria-label="' + L('Alan adı', 'Field name') + '" value="' + esc(f.name) +
+          '"><input class="inp custom-value" placeholder="' + L('Bilgi', 'Value') + '" aria-label="' + L('Bilgi', 'Value') + '" value="' + esc(f.value) +
+          '"><button class="btn small" aria-label="' + L('Kaldır', 'Remove') + '">×</button>';
+        $('.tp-fields', box).append(el);
         $('button', el).onclick = () => {
           el.remove();
           $('#modalBody').dataset.dirty = '1';
         };
-      }
-      (t.fields || []).forEach(append);
-      $('#fieldAdd').onclick = () => append();
+      };
+      const renumber = () =>
+        $$('.tp-person').forEach((b, i, all) => {
+          $('.tp-no', b).textContent = all.length > 1 ? L(`${i + 1}. kiracı`, `Tenant ${i + 1}`) : L('Kiracı', 'Tenant');
+          $('.tp-del', b).hidden = all.length < 2;
+        });
+      const person = (x = { id: uid(), name: '', fields: [] }) => {
+        const box = document.createElement('div');
+        box.className = 'tp-person card';
+        box.dataset.id = x.id;
+        box.innerHTML =
+          '<div class="spread"><strong class="tp-no"></strong><button class="link tp-del">' + L('Kaldır', 'Remove') + '</button></div>' +
+          '<label class="fld"><span>' + L('Ad soyad', 'Full name') + '</span><input class="inp tp-name" type="text" autocomplete="off" value="' + esc(x.name) + '"></label>' +
+          '<div class="tp-fields"></div><button class="btn small tp-field">+ ' + L('Alan ekle (telefon, e-posta…)', 'Add field (phone, e-mail…)') + '</button>';
+        $('#tpList').append(box);
+        (x.fields || []).forEach(f => fieldRow(box, f));
+        $('.tp-field', box).onclick = () => fieldRow(box);
+        $('.tp-del', box).onclick = () => {
+          box.remove();
+          renumber();
+          $('#modalBody').dataset.dirty = '1';
+        };
+        renumber();
+      };
+      people.forEach(x => person(x));
+      $('#tpAdd').onclick = () => person();
       mc('exit', requestCloseModal);
       mc('ok', async () => {
-        const name = mv('tenantEdit').trim(),
-          fields = $$('.custom-field')
-            .map(el => ({
-              name: $('.custom-key', el).value.trim(),
-              value: $('.custom-value', el).value.trim(),
-            }))
-            .filter(x => x.name || x.value);
-        if (!name || fields.some(x => !x.name))
-          throw Error(
-            L('Kiracı adı ve alan başlıkları gerekli.', 'Tenant name and field labels are required.'),
-          );
-        const fresh = propById(p.id),
+        const list = $$('.tp-person').map(b => ({
+          id: b.dataset.id,
+          name: $('.tp-name', b).value.trim().replace(/\s+/g, ' '),
+          fields: $$('.custom-field', b)
+            .map(el => ({ name: $('.custom-key', el).value.trim(), value: $('.custom-value', el).value.trim() }))
+            .filter(f => f.name || f.value),
+        }));
+        if (!list.length || list.some(x => !x.name) || list.some(x => x.fields.some(f => !f.name)))
+          throw Error(L('Her kiracının adı ve alan başlıkları gerekli.', 'Each tenant needs a name and field labels.'));
+        const name = joinTenantNames(list),
+          fresh = propById(p.id),
           d = leaseData(fresh);
         await save('props', {
           ...fresh,
           leases: d.leases,
-          tenants: d.tenants.map(x => (x.id === t.id ? { ...x, name, fields, note: mv('tenantNote').trim() } : x)),
+          tenants: d.tenants.map(x =>
+            x.id === t.id ? { ...x, name, fields: list[0].fields, people: list, note: mv('tenantNote').trim() } : x,
+          ),
         });
         closeModal();
         render();
@@ -1233,13 +1308,21 @@ const TENANT_DOC_TYPES = {
 };
 const tenantDocLabel = k => mt(TENANT_DOC_TYPES[k] || TENANT_DOC_TYPES.other);
 /** Kiracı belgesi ekle: sözleşmeler [yıl]/Sözleşmeler, diğerleri [yıl]/Kiracı Bilgileri/[kiracı] klasörüne gider. */
-async function addTenantDocument(p, t, file, type = 'other', date = todayISO(), title = '') {
+async function addTenantDocument(p, t, file, type = 'other', date = todayISO(p), title = '', personId = '') {
   const d = await checkedDocument(file),
     id = uid(),
     docType = TENANT_DOC_TYPES[type] ? type : 'other',
     path = docPath(p, date, docType === 'contract' ? 'contract' : 'tenant', t.name),
     label = title || tenantDocLabel(docType),
-    prefix = (docType === 'contract' ? date + '_' : '') + safeName(label) + (docType === 'contract' ? '_' + safeName(t.name) : '');
+    people = tenantPeople(t),
+    person = people.length > 1 ? people.find(x => x.id === personId) : null,
+    // Birden fazla kiracıda dosya adında kimin belgesi olduğu yazar: "2027-01-10_Bordro_ABC 456.pdf"
+    prefix =
+      docType === 'contract'
+        ? date + '_' + safeName(label) + '_' + safeName(t.name)
+        : person
+          ? date + '_' + safeName(label) + '_' + safeName(person.name)
+          : safeName(label);
   let filename = prefix + '.' + d.extension,
     num = 2;
   while (D.docs.some(x => x.path === path && x.filename.toLowerCase() === filename.toLowerCase()))
@@ -1259,6 +1342,7 @@ async function addTenantDocument(p, t, file, type = 'other', date = todayISO(), 
     size: file.size,
     blob: d.blob,
     status: 'pending',
+    ...(person ? { personId: person.id, personName: person.name } : {}),
     createdBy: who(),
     createdAt: Date.now(),
   });
@@ -1278,9 +1362,12 @@ function tenantDocuments(p, t) {
       L('Kapat', 'Close') +
       '</button></div><div class="mlform"><div class="fields2">' +
       field('docType', 'Belge türü|Document type', 'contract', TENANT_DOC_TYPES) +
-      field('docDate', 'Belge tarihi|Document date', todayISO(), 'date') +
+      field('docDate', 'Belge tarihi|Document date', todayISO(p), 'date') +
       '</div>' +
       field('docLabel', 'Belge adı · isteğe bağlı|Title · optional', '', 'text') +
+      (tenantPeople(t).length > 1
+        ? field('docPerson', 'Kimin belgesi|Whose document', '', Object.fromEntries([['', L('Hepsi / ortak', 'All / joint')], ...tenantPeople(t).map(x => [x.id, x.name])]))
+        : '') +
       '<label class="fld"><span>' +
       L('Dosyalar', 'Files') +
       '</span><input id="tdFile" class="inp" type="file" multiple accept="image/*,application/pdf,.heic"></label><button class="btn primary block" id="tdAdd">' +
@@ -1332,7 +1419,8 @@ function tenantDocuments(p, t) {
             files = [...$('#tdFile').files];
           if (!files.length) throw Error(L('Dosya seçin.', 'Choose a file.'));
           if (!Mortgage.valid(date)) throw Error(L('Geçerli bir tarih seçin.', 'Pick a valid date.'));
-          for (const file of files) await addTenantDocument(p, t, file, mv('docType'), date, mv('docLabel').trim());
+          for (const file of files)
+            await addTenantDocument(p, t, file, mv('docType'), date, mv('docLabel').trim(), ml('docPerson') ? mv('docPerson') : '');
           toast(L('Belge kaydedildi', 'Document saved'));
           tenantDocuments(propById(p.id), t);
         } catch (err) {
@@ -1714,7 +1802,7 @@ async function depositUpdate(p, tenantId, fn) {
 /** Planlı taksiti "Alındı" yap: bugünün tarihiyle (taksit tarihi geçmişse de bugün). */
 async function depositReceive(p, tenantId, depId) {
   return depositUpdate(p, tenantId, rows =>
-    rows.map(x => (x.id === depId ? { ...x, planned: false, plannedDate: x.date, date: todayISO() } : x)),
+    rows.map(x => (x.id === depId ? { ...x, planned: false, plannedDate: x.date, date: todayISO(p) } : x)),
   );
 }
 /** Hareketi sil; gelire yazılmış alıkoymanın gelir kaydı (ve eki) da silinir. */
@@ -1742,11 +1830,21 @@ function depositRowHTML({ p, t, x }, showTenant) {
     (late ? '<span class="tag warn">' + L('gecikti', 'late') + '</span> ' : x.planned ? '<span class="tag">' + L('bekleyen', 'pending') + '</span> ' : '') +
     (tx ? '<span class="tag in">' + L('gelire yazıldı', 'recorded as income') + '</span> ' : '') +
     '<div class="row" style="gap:6px;margin-top:4px">' +
+    '<button class="btn small" data-depcal="' + esc(t.id) + '|' + esc(x.id) + '">📅</button>' +
     (x.planned ? '<button class="btn small primary" data-deprecv="' + esc(t.id) + '|' + esc(x.id) + '">' + L('Alındı', 'Received') + '</button>' : '') +
     '<button class="btn small danger" data-depdel="' + esc(t.id) + '|' + esc(x.id) + '">' + L('Sil', 'Delete') + '</button></div></div>'
   );
 }
 function bindDepositRows(p, root, after) {
+  $$('[data-depcal]', root).forEach(
+    b =>
+      (b.onclick = () => {
+        const [tid, id] = b.dataset.depcal.split('|'),
+          t = leaseData(propById(p.id)).tenants.find(x => x.id === tid),
+          x = (t?.deposits || []).find(y => y.id === id);
+        x && calendarDialog(depositEvent(propById(p.id), t, x));
+      }),
+  );
   $$('[data-deprecv]', root).forEach(
     b =>
       (b.onclick = async () => {
@@ -2123,6 +2221,11 @@ function validatePropertyHistory(p, bad) {
           !txt(t.name) ||
           !arr(t.fields || [], 250) ||
           (t.fields || []).some(f => !f || !txt(f.name) || !txt(f.value)) ||
+          (t.people !== undefined &&
+            (!arr(t.people, 20) ||
+              t.people.some(
+                x => !x || !validId(x.id) || !txt(x.name) || !x.name.trim() || !arr(x.fields || [], 250) || (x.fields || []).some(f => !f || !txt(f.name) || !txt(f.value)),
+              ))) ||
           !arr(t.deposits || [], 2000) ||
           (t.deposits || []).some(
             x =>
@@ -2138,6 +2241,7 @@ function validatePropertyHistory(p, bad) {
       new Set(p.tenants.map(t => t.id)).size !== p.tenants.length)
   )
     bad();
+  if (p.tz !== undefined && p.tz !== '' && !validTZ(p.tz)) bad();
   if (
     p.notes !== undefined &&
     (!arr(p.notes, 5000) ||
@@ -2164,6 +2268,8 @@ function validatePropertyHistory(p, bad) {
           !validId(c.id) ||
           !validId(c.tenantId) ||
           !(p.tenants || []).some(t => t.id === c.tenantId) ||
+          (c.signedAt && (typeof c.signedAt !== 'string' || isNaN(Date.parse(c.signedAt)))) ||
+          (c.signedTZ && !validTZ(c.signedTZ)) ||
           ((!c.legacy || c.from) && !Mortgage.valid(c.from)) ||
           (c.to && (!Mortgage.valid(c.to) || c.to < c.from)) ||
           (c.ended && (!Mortgage.valid(c.ended) || c.ended < c.from)) ||

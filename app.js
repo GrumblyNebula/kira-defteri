@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.2.3';
+const APP_VERSION = '0.2.4';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -52,7 +52,97 @@ const esc = s =>
 const uid = () =>
   crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
 const pad = n => String(n).padStart(2, '0');
-const todayISO = () => {
+/* ---- Saat dilimleri (v0.2.4) ----
+   Her evin bir saat dilimi var (ülkeden gelir, Mülk bilgilerinden değişir).
+   todayISO(p): o evin yerel tarihi. todayISO(): telefonun tarihi. */
+const TZ_DEFAULT = { TR: 'Europe/Istanbul', AU: 'Australia/Adelaide', US: 'America/New_York' };
+const TZ_CHOICES = [
+  ['Australia/Adelaide', 'Adelaide (Güney Avustralya)|Adelaide (South Australia)'],
+  ['Australia/Sydney', 'Sidney / Melbourne|Sydney / Melbourne'],
+  ['Australia/Perth', 'Perth'],
+  ['Europe/Istanbul', 'Türkiye|Türkiye'],
+  ['America/New_York', 'ABD Doğu (Florida, New York)|US Eastern (Florida, New York)'],
+  ['America/Chicago', 'ABD Orta (Florida Panhandle, Chicago)|US Central (Florida Panhandle, Chicago)'],
+  ['America/Denver', 'ABD Dağ (Denver)|US Mountain (Denver)'],
+  ['America/Los_Angeles', 'ABD Batı (Los Angeles)|US Pacific (Los Angeles)'],
+  ['Europe/London', 'Londra|London'],
+  ['Europe/Berlin', 'Orta Avrupa (Berlin)|Central Europe (Berlin)'],
+  ['UTC', 'UTC'],
+];
+/** Saat dilimi seçenekleri; '' = varsayılan (etiketi verilir) */
+function tzOptions(sel, emptyLabel) {
+  const list = [...TZ_CHOICES];
+  if (sel && !list.some(([v]) => v === sel)) list.push([sel, sel]);
+  return (
+    (emptyLabel ? `<option value="" ${!sel ? 'selected' : ''}>${esc(emptyLabel)}</option>` : '') +
+    list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(mt(l))}</option>`).join('')
+  );
+}
+/** Mülk başlığındaki yerel saat: "şu an 22:15 · Pzt" */
+setInterval(() => {
+  const el = document.getElementById('propClock'),
+    p = el && propById(S.propOpen || S.propId);
+  if (p) el.outerHTML = propClockHTML(p) || '<span id="propClock"></span>';
+}, 30000);
+function propClockHTML(p) {
+  const tz = propTZ(p);
+  if (tz === homeTZ()) return '';
+  const at = new Date(),
+    day = new Intl.DateTimeFormat(I18N.locale(), { timeZone: tz, weekday: 'short' }).format(at),
+    diff = zoneDate(tz, at) === zoneDate(homeTZ(), at) ? '' : zoneDate(tz, at) < zoneDate(homeTZ(), at) ? L(' · dün', ' · yesterday') : L(' · yarın', ' · tomorrow');
+  return `<div class="prop-clock small muted" id="propClock" data-tz="${esc(tz)}">🕐 ${L('Yerel saat', 'Local time')} ${zoneTime(tz, at)} · ${esc(day)}${diff}</div>`;
+}
+const validTZ = tz => {
+  try {
+    return !!tz && !!new Intl.DateTimeFormat('en-US', { timeZone: tz }).format();
+  } catch {
+    return false;
+  }
+};
+const deviceTZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Australia/Adelaide';
+/** Bulunduğun saat dilimi (Ayarlar): takvim olayları bu dilimde yazılır */
+const homeTZ = () => {
+  const t = typeof store === 'function' ? store('homeTZ') : null;
+  return validTZ(t) ? t : deviceTZ();
+};
+const propTZ = p => (p && validTZ(p.tz) ? p.tz : TZ_DEFAULT[p?.country] || homeTZ());
+/** Bir anın verilen dilimdeki parçaları: {y,m,d,hh,mm} */
+function zoneParts(tz, at = new Date()) {
+  const o = {};
+  for (const x of new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(at))
+    o[x.type] = x.value;
+  return { y: +o.year, m: +o.month, d: +o.day, hh: +o.hour % 24, mm: +o.minute };
+}
+const zoneDate = (tz, at = new Date()) => {
+  const z = zoneParts(tz, at);
+  return `${z.y}-${pad(z.m)}-${pad(z.d)}`;
+};
+const zoneTime = (tz, at = new Date()) => {
+  const z = zoneParts(tz, at);
+  return `${pad(z.hh)}:${pad(z.mm)}`;
+};
+/** Dilimdeki yerel tarih+saati mutlak ana çevir (yaz saati dahil) */
+function zonedToDate(date, time, tz) {
+  const [y, m, d] = date.split('-').map(Number),
+    [hh, mm] = (time || '00:00').split(':').map(Number),
+    want = Date.UTC(y, m - 1, d, hh, mm);
+  let t = want;
+  for (let i = 0; i < 3; i++) {
+    const z = zoneParts(tz, new Date(t));
+    t += want - Date.UTC(z.y, z.m - 1, z.d, z.hh, z.mm);
+  }
+  return new Date(t);
+}
+const todayISO = p => {
+  if (p && typeof p === 'object') return zoneDate(propTZ(p));
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
@@ -283,7 +373,7 @@ const Rates = {
   },
   /** {rate, source, rateDate} ya da null (çevrimdışı) */
   async get(currency, date) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > todayISO()) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > addDays(todayISO(), 1)) return null;
     if (currency === 'AUD') return { rate: 1, source: '-', rateDate: date };
     try {
       const d = await this.forDay(date);
@@ -988,7 +1078,7 @@ function viewOzet() {
             await confirmTx(d.t, { silent: true });
             continue;
           }
-          const date = d.dueDate > todayISO() ? todayISO() : d.dueDate;
+          const date = d.dueDate > todayISO(d.p) ? todayISO(d.p) : d.dueDate;
           const r = await Rates.get(d.p.currency, date);
           if (!r) noRate++;
           await save('tx', {
@@ -1089,9 +1179,9 @@ function drillDown(kind, entries, scopeName, proj) {
 /** Onay bekleyen kaydı onayla: tarih = işaretlendiği gün, kur = o günün gerçek kuru */
 async function confirmTx(t, { silent = false } = {}) {
   if (t?.loanId) return Loans.pay(t);
-  const date = todayISO();
   const cur = await DB.get('tx', t.id);
   if (!cur) return;
+  const date = todayISO(propById(cur.propertyId));
   const r = isManualRate(cur) ? null : await Rates.get(cur.currency, date);
   await save('tx', {
     ...cur,
@@ -1120,7 +1210,7 @@ async function confirmTx(t, { silent = false } = {}) {
 }
 /** Planlı/bekleyen kalemi onayla: tarih = işaretlendiği gün, kur = o günün kuru */
 async function confirmPlanned(x) {
-  const date = todayISO();
+  const date = todayISO(x.p);
   if (x.r.leaseId && x.dueDate > date) {
     toast(L('Bu kira henüz vadeye gelmedi.', 'Rent is not due yet.'));
     render();
@@ -1366,18 +1456,18 @@ function viewProperty() {
   const list = D.tx
     .filter(t => t.propertyId === p.id && t.date.startsWith(k))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.ek || 'zz').localeCompare(b.ek || 'zz'));
-  const curKey = todayISO().slice(0, 7);
+  const curKey = todayISO(p).slice(0, 7);
   const planned = plannedForMonth(k, p.id);
   const plannedRows = type =>
     planned
       .filter(x => x.r.type === type)
       .map(x => {
         const est = Forecast.rate(p.currency, k);
-        const state = k > curKey ? 'planlı' : x.dueDate < todayISO() ? 'gecikti' : 'bekleyen';
+        const state = k > curKey ? 'planlı' : x.dueDate < todayISO(p) ? 'gecikti' : 'bekleyen';
         return `<tr class="planned">
       <td><label class="tick"><input type="checkbox" data-tick="${esc(x.r.id)}" aria-label="${type === 'in' ? 'Yattı' : 'Ödendi'}">
         <span><span class="pdesc">${esc(x.r.desc)}</span> <span class="tag ${state === 'gecikti' ? 'warn' : ''}">${state}</span>
-        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')}</span></span></label></td>
+        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button></span></span></label></td>
       <td class="num">${fmtMoney(x.r.amount, p.currency)}<div class="small muted">${est ? '≈ ' + fmtMoney(x.r.amount * est, 'AUD') : ''}</div></td></tr>`;
       })
       .join('');
@@ -1385,9 +1475,9 @@ function viewProperty() {
     t.pending
       ? `
         <tr class="planned pending-row">
-          <td><label class="tick"><input type="checkbox" data-tickx="${esc(t.id)}" aria-label="${t.type === 'in' ? 'Yattı' : 'Ödendi'}" ${t.date > todayISO() ? '' : ''}>
-            <span><span class="pdesc clickable" data-tx="${t.id}">${esc(t.desc)}</span> <span class="tag ${t.date < todayISO() ? 'warn' : ''}">${t.date < todayISO() ? 'gecikti' : 'bekleyen'}</span>
-            <span class="small muted" style="display:block">${fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''}</span></span></label></td>
+          <td><label class="tick"><input type="checkbox" data-tickx="${esc(t.id)}" aria-label="${t.type === 'in' ? 'Yattı' : 'Ödendi'}" ${t.date > todayISO(p) ? '' : ''}>
+            <span><span class="pdesc clickable" data-tx="${t.id}">${esc(t.desc)}</span> <span class="tag ${t.date < todayISO(p) ? 'warn' : ''}">${t.date < todayISO(p) ? 'gecikti' : 'bekleyen'}</span>
+            <span class="small muted" style="display:block">${fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''} <button class="link cal-mini" data-caltx="${esc(t.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button></span></span></label></td>
           <td class="num clickable" data-tx="${t.id}">${fmtMoney(t.amount, p.currency)}<div class="small muted">${t.rate ? '≈ ' + fmtMoney(t.amount * t.rate, 'AUD') : 'kur yok'}</div></td></tr>`
       : `
         <tr class="clickable" data-tx="${t.id}">
@@ -1411,7 +1501,7 @@ function viewProperty() {
   if ((planned.length || list.some(t => t.pending)) && !Forecast.fresh()) Forecast.load();
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
-      <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div></div>
+      <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div>${propClockHTML(p)}</div>
     <div class="property-nav"><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button>${isRental(p) ? '<button id="lease" class="btn">' + L('Kiracı bilgileri', 'Tenants') + '</button>' : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="openNotes" class="btn">${L('Notlar', 'Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propertyDocs" class="btn">${L('Belgeler', 'Documents')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
     <div class="chips" id="monthChips">${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${esc(mo.name)} ${mo.y}</h3>
@@ -1440,9 +1530,27 @@ function viewProperty() {
         : '';
     })()}
     <button class="fab" id="fab" aria-label="Kayıt ekle">+</button>`;
-  const documentDate = todayISO().startsWith(k) ? todayISO() : `${k}-01`;
+  const documentDate = todayISO(p).startsWith(k) ? todayISO(p) : `${k}-01`;
   $('#backRoot').onclick = closeProperty;
   bindDepositMonth(p);
+  $$('[data-calplan]').forEach(
+    b =>
+      (b.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const x = planned.find(y => y.r.id === b.dataset.calplan);
+        x && calendarDialog(plannedEvent(p, x));
+      }),
+  );
+  $$('[data-caltx]').forEach(
+    b =>
+      (b.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const t = D.tx.find(y => y.id === b.dataset.caltx);
+        t && calendarDialog(pendingTxEvent(p, t));
+      }),
+  );
   $('#mortgage').onclick = () => {
     S.view = 'mortgage';
     Nav.push();
@@ -1500,7 +1608,7 @@ function viewProperty() {
   );
   $('#fab').hidden = true;
   $('#fab').onclick = () => {
-    const t = todayISO();
+    const t = todayISO(p);
     const date = t.startsWith(k) ? t : `${k}-01`;
     txForm({ type: 'out', propertyId: p.id, date });
   };
@@ -1712,7 +1820,8 @@ function txForm(init, opts = {}) {
           (t.sharedId && (d.sharedId === t.sharedId || group.some(row => row.id === d.txId))),
       )
     : null;
-  const today0 = todayISO();
+  if (!isEdit && t.propertyId && (!t.date || t.date === todayISO())) t.date = todayISO(propById(t.propertyId));
+  const today0 = todayISO(propById(t.propertyId));
   const dueOf = () => {
     if (t.recurringId && t.recurPeriod) {
       const r = D.recurring.find(x => x.id === t.recurringId);
@@ -1815,7 +1924,7 @@ function txForm(init, opts = {}) {
             : 'Kur alınamadı (çevrimdışı?). Elle girebilir ya da boş bırakıp sonra tamamlayabilirsin.';
           rateSum();
         };
-        if (d > todayISO())
+        if (d > todayISO(curProp()))
           return estimate(
             L(
               '≈ Tahmini kur. Tarih gelince gerçek kur kendiliğinden konur.',
@@ -1848,7 +1957,7 @@ function txForm(init, opts = {}) {
       const confState = () => {
         const d = $('#fDate', el).value;
         const box = $('#fConfirmed', el);
-        if (d > todayISO()) {
+        if (d > todayISO(curProp())) {
           box.checked = false;
           box.disabled = true;
           $('#fConfInfo', el).textContent = L(
@@ -2003,9 +2112,9 @@ function txForm(init, opts = {}) {
           (b.onclick = () => {
             const v =
               b.dataset.qd === 'today'
-                ? todayISO()
+                ? todayISO(curProp())
                 : b.dataset.qd === 'yday'
-                  ? addDays(todayISO(), -1)
+                  ? addDays(todayISO(curProp()), -1)
                   : dueDate;
             $('#fDate', el).value = v;
             $('#fDate', el).dispatchEvent(new Event('change'));
@@ -2070,7 +2179,7 @@ function txForm(init, opts = {}) {
         const desc = $('#fDesc', el).value.trim();
         const amount = evalAmount($('#fAmt', el).value);
         const rateIn = parseAmount($('#fRate', el).value);
-        const pending = date > todayISO() || !$('#fConfirmed', el).checked;
+        const pending = date > todayISO(p) || !$('#fConfirmed', el).checked;
         if (!date) return toast('Tarih gerekli');
         if (!desc) return toast('Açıklama gerekli');
         if (!Number.isFinite(amount) || amount <= 0) return toast('Meblağ pozitif bir sayı olmalı');
@@ -3268,8 +3377,12 @@ async function syncWorkbooks(selectedPeriod) {
 
 function viewAyar() {
   $('#view').innerHTML = `<h2>Ayarlar</h2>
-    ${AppIcons.settingsHTML()}
+    <div class="section-title">${L('Hesap ve eşitleme (pCloud)', 'Account and sync (pCloud)')}</div>
+    <div class="card" id="pcCard">${pcloudCardHTML()}</div>
+    <div class="section-title">${L('Genel', 'General')}</div>
     <div class="card appearance">
+      <label class="fld"><span>${L('Bulunduğun saat dilimi (takvim olayları bu saate göre yazılır)', 'Your time zone (calendar events use it)')}</span>
+      <select class="sel" id="aHomeTZ">${tzOptions(store('homeTZ') || '', L('Telefonun saat dilimi', "Phone's time zone") + ' · ' + deviceTZ())}</select></label>
       <label class="mlcheck"><input type="checkbox" id="countryAccent" ${store('countryAccent') !== false ? 'checked' : ''}> ${L('Ülke renk vurguları', 'Country accent colors')}</label><label class="fld"><span>Görünüm</span>
       <select class="sel" id="aTheme">
         <option value="system">Cihaz ayarı</option>
@@ -3299,9 +3412,12 @@ function viewAyar() {
       <button class="btn block" id="aRelocate">${L('Belgeleri klasör yapısına göre düzenle', 'Arrange documents by folder layout')}</button>
       <label class="btn block" style="text-align:center">Yedek / kurulum dosyası içe aktar<input type="file" id="aImp" accept="application/json,.json" hidden></label>
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
-    <div class="section-title">pCloud</div>
-    <div class="card" id="pcCard">${pcloudCardHTML()}</div>
+    ${AppIcons.settingsHTML()}
     <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+  $('#aHomeTZ').onchange = e => {
+    store('homeTZ', e.target.value || null);
+    toast(L('Saat dilimi kaydedildi', 'Time zone saved'));
+  };
   AppIcons.bind($('.app-icon-card'));
   $('#countryAccent').onchange = e => {
     store('countryAccent', e.target.checked);
@@ -3595,6 +3711,7 @@ function propForm(init = {}) {
     )
       .map(c => `<option value="${c}" ${c === p.currency ? 'selected' : ''}>${CURS[c].label}</option>`)
       .join('')}</select></label></div>
+    <label class="fld"><span>${L('Saat dilimi (evin yerel saati)', 'Time zone (local time of the property)')}</span><select class="sel" id="pTZ">${tzOptions(p.tz || '', L('Ülkeye göre', 'By country'))}</select></label>
     ${used ? '<p class="muted small" style="margin-top:-4px">Bu evin kayıtları olduğu için para birimi kilitli (eski kayıtların tutarları bozulmasın).</p>' : ''}
     <label class="fld"><span>pCloud klasörü (Gayrimenkul altındaki yol)</span><input class="inp" id="pFolder" value="${esc(p.folder)}" placeholder="${esc(Countries.get(code0).folder)}/Şehir/KİRALAMA" autocapitalize="off"></label>
     <p class="muted small">${L('Belgeler', 'Documents')}: <code class="path">[${L('klasör', 'folder')}]/[${L('yıl', 'year')}]/</code> ${DOC_DIRS.expense}/[${L('ay', 'month')}], ${DOC_DIRS.income}/[${L('ay', 'month')}], ${DOC_DIRS.contract}, ${DOC_DIRS.tenant}/[${L('kiracı', 'tenant')}] · <code class="path">[${L('klasör', 'folder')}]/${DOC_DIRS.purchase}</code>. ${L('Klasörü değiştirirsen belgeler eşitlemede yeni yere taşınır.', 'If you change the folder, documents move on the next sync.')}</p>
@@ -3661,6 +3778,7 @@ function propForm(init = {}) {
           currency: used ? p.currency : $('#pCur', el).value,
           folder,
           icon,
+          tz: $('#pTZ', el).value || '',
           propertyType: $('#pType', el).value,
           order: p.order ?? D.props.length,
         });
@@ -4023,9 +4141,10 @@ function reminderForm(init = {}) {
     <p class="muted small" style="margin-top:-6px">0 = o gün. Örnek: 30, 7, 0 → bir ay önce, bir hafta önce ve o gün.</p>
     <label class="checks"><label><input type="checkbox" id="mActive" ${r.active !== false ? 'checked' : ''}> Aktif</label></label>
     <p class="muted small">E-postada sadece bu metin ve mülk adı yazar; tutar gönderilmez.</p>
-    <div class="row" style="justify-content:space-between">${isEdit ? '<button class="btn danger" id="mDel">Sil</button>' : '<span></span>'}<button class="btn primary" id="mSave">Kaydet</button></div>`,
+    <div class="row" style="justify-content:space-between">${isEdit ? '<button class="btn danger" id="mDel">Sil</button>' : '<span></span>'}${isEdit ? `<button class="btn" id="mCal">📅 ${L('Takvime ekle', 'Add to calendar')}</button>` : ''}<button class="btn primary" id="mSave">Kaydet</button></div>`,
     el => {
       $('#mClose', el).onclick = closeModal;
+      $('#mCal', el) && ($('#mCal', el).onclick = () => calendarDialog(reminderEvent(D.reminders.find(r => r.id === init.id) || init)));
       $('#mSave', el).onclick = async () => {
         const title = $('#mTitle', el).value.trim().replace(/\s+/g, ' ');
         const date = $('#mDate', el).value;

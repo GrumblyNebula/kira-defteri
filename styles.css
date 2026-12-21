@@ -2868,3 +2868,26 @@ textarea.inp {
   min-height: 70px;
   font: inherit;
 }
+
+/* ---- v0.2.4: takvim, kiracılar, yerel saat ---- */
+.cal-mini {
+  padding: 0 4px;
+  font-size: 14px;
+  vertical-align: baseline;
+}
+.cal-row {
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+.prop-clock {
+  margin: 2px 0 0;
+}
+.tp-person {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.tp-person .tp-field {
+  margin-top: 6px;
+}
