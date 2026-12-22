@@ -700,6 +700,7 @@ label.fld > span {
   border-radius: 10px;
   font-size: 14px;
   max-width: 90vw;
+  pointer-events: none; /* bildirim altındaki dokunuşu yutmasın */
 }
 .toast.hidden {
   display: none;
@@ -3563,4 +3564,47 @@ div.occ-row {
 }
 .quick-dates {
   margin: 6px 0 10px;
+}
+/* ---------- v0.4.1 ---------- */
+/* Pencere açıkken bildirim üstte çıkar; alttaki düğmeleri kapatmaz */
+body.modal-active .toast {
+  bottom: auto;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  z-index: 200;
+  width: max-content;
+}
+input[type='date'].inp,
+input[type='month'].inp,
+input[type='time'].inp {
+  line-height: 24px;
+}
+input[type='date']::-webkit-date-and-time-value,
+input[type='month']::-webkit-date-and-time-value,
+input[type='time']::-webkit-date-and-time-value {
+  min-height: 24px;
+  line-height: 24px;
+  margin: 0;
+}
+.dep-form {
+  margin-top: 12px;
+}
+.cat-row {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 84px;
+}
+.cat-row .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.cat-row > span:first-child {
+  overflow-wrap: anywhere;
+}
+/* Başlık yanındaki düğmeler kırılmasın; yer yetmezse başlık kısalır */
+#noteNewOz,
+#noteNewOz ~ .btn {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.section-title.spread > .row.nowrap {
+  flex: 0 0 auto;
+  width: auto;
 }

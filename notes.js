@@ -86,7 +86,7 @@ function bindNoteRows(root = document) {
 
 /** Özet'teki bölüm: bütün evlerin notları + önümüzdeki 14 günün hatırlatmaları. */
 function ozetNotesHTML() {
-  return `<div class="section-title spread"><span>${L('Notlar ve hatırlatmalar', 'Notes and reminders')}</span><span class="row" style="gap:6px"><button class="btn small" id="noteNewOz">+ ${L('Not', 'Note')}</button><button class="btn small" id="remAll">${L('Hatırlatmalar', 'Reminders')}</button></span></div>
+  return `<div class="section-title spread"><span>${L('Notlar ve hatırlatmalar', 'Notes and reminders')}</span><span class="row nowrap"><button class="btn small" id="noteNewOz">+ ${L('Not', 'Note')}</button><button class="btn small" id="remAll">${L('Hatırlatmalar', 'Reminders')}</button></span></div>
     ${notesFeedHTML(noteItems(D.props), remindersCardHTML(), { showProp: true, limit: NOTE_PREVIEW, expanded: !!S.ozNotesAll, moreId: 'ozNotesMore' })}`;
 }
 function bindOzetNotes() {

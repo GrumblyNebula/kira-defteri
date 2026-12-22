@@ -86,12 +86,23 @@ function depositLeaseId(p, t, x) {
 }
 function leaseDeposit(p, c) {
   const t = leaseData(p).tenants.find(x => x.id === c.tenantId);
-  if (!t) return { own: 0, carried: 0, total: 0, planned: 0, rows: [] };
+  if (!t) return { own: 0, carried: 0, total: 0, planned: 0, rows: [], returned: 0, retained: 0, outDate: '' };
   const mine = leasesOf(p).filter(x => x.tenantId === t.id && x.from <= c.from).map(x => x.id),
     rows = (t.deposits || []).map(x => ({ ...x, _l: depositLeaseId(p, t, x) })),
     own = rows.filter(x => x._l === c.id),
     carried = Money.sum(rows.filter(x => mine.includes(x._l) && x._l !== c.id), depSigned);
-  return { own: Money.sum(own, depSigned), carried, total: Money.add(Money.sum(own, depSigned), carried), planned: own.filter(x => x.planned).length, rows: own };
+  const out = own.filter(x => x.kind !== 'received');
+  return {
+    own: Money.sum(own, depSigned),
+    carried,
+    total: Money.add(Money.sum(own, depSigned), carried),
+    planned: own.filter(x => x.planned).length,
+    rows: own,
+    /** Bu sözleşmede geri verilen / alıkonulan */
+    returned: Money.sum(out.filter(x => x.kind === 'returned'), x => x.amount),
+    retained: Money.sum(out.filter(x => x.kind === 'retained'), x => x.amount),
+    outDate: out.map(x => x.date).sort().at(-1) || '',
+  };
 }
 
 /* ---------- Eski kayıtların düzeltilmesi (açılışta, bir kez) ---------- */
@@ -164,7 +175,8 @@ function choiceBox(title, opts, note = '') {
 /** box içine çizer. api.refresh(items), api.picked() → işlenecek kalemler ya da null (seçilmedi) */
 function pastPicker(box, { income, initial = '' }) {
   let mode = initial,
-    items = [];
+    items = [],
+    sig = null;
   const off = new Set();
   const open = () => items.filter(x => !x.taken);
   const draw = () => {
@@ -182,7 +194,11 @@ function pastPicker(box, { income, initial = '' }) {
   };
   return {
     refresh(list) {
+      // Değişen bir şey yoksa yeniden çizme: yazı kutusundan çıkarken basılan seçenek kaybolmasın
+      const key = JSON.stringify(list.map(x => [x.key, x.amount, x.taken, x.p.currency]));
       items = list;
+      if (key === sig) return;
+      sig = key;
       draw();
     },
     picked() {
@@ -237,12 +253,17 @@ function leaseView() {
         : dep.carried > 0.004
           ? fmtMoney(dep.total, p.currency) + (dep.own > 0.004 ? ` (${fmtMoney(dep.carried, p.currency)} ${L('önceki kontrattan', 'from the previous lease')} + ${fmtMoney(dep.own, p.currency)} ${L('ek', 'extra')})` : ` (${L('önceki kontrattan', 'from the previous lease')})`)
           : fmtMoney(dep.total, p.currency) + (dep.planned ? ` · ${dep.planned} ${L('bekleyen taksit', 'pending')}` : '');
+    const depOut = [
+      dep.returned ? `${fmtMoney(dep.returned, p.currency)} ${L('iade edildi', 'returned')}` : '',
+      dep.retained ? `${fmtMoney(dep.retained, p.currency)} ${L('alıkondu', 'retained')}` : '',
+    ].filter(Boolean);
     return `<div class="card lease-card" data-leasecard="${esc(c.id)}"><button class="history-row" data-lease="${esc(c.id)}">
       <div class="spread"><strong>${esc(t?.name || '—')}</strong><span class="tag ${st === 'active' ? 'in' : st === 'terminated' ? 'warn' : ''}">${esc(mt(LEASE_STATES[st]))}</span></div>
       <p class="small muted">${fmtDate(c.from)} – ${leaseEnd(c) === '9999-12-31' ? L('bitiş yok', 'no end date') : fmtDate(leaseEnd(c))}${left !== null && left <= 60 ? ` · ${L(`${left} gün kaldı`, `${left} days left`)}` : ''}</p>
       ${ms('Aylık kira|Monthly rent', fmtMoney(rent, p.currency) + ` <span class="small muted">· ${L(`her ayın ${c.day}'i`, `day ${c.day}`)}</span>`)}
       ${occ.length ? ms('Kira|Rent', L(`${paid}/${occ.length} yattı`, `${paid}/${occ.length} received`)) : ''}
       ${depText ? ms('Depozito|Deposit', depText) : ''}
+      ${depOut.length ? `<p class="small">${dep.total <= 0.004 ? '✓ ' : ''}${L('Depozito', 'Deposit')}: ${depOut.join(' · ')} · ${fmtDate(dep.outDate)}</p>` : ''}
       ${st === 'terminated' ? `<p class="small">${L('Fesih', 'Terminated')}: ${fmtDate(c.ended)}${TERMINATED_BY[c.endedBy] ? ' · ' + esc(mt(TERMINATED_BY[c.endedBy])) : ''}${c.endNote ? ' · ' + esc(c.endNote) : ''}</p>` : c.ended ? `<p class="small late">${L('Fesih tarihi', 'Termination date')}: ${fmtDate(c.ended)}</p>` : ''}
       ${closed && !next && dep.total > 0.004 ? `<p class="small late">⚠️ ${L('Depozito iade edilmedi görünüyor', 'Deposit not returned yet')}</p>` : ''}</button>
       <div class="lease-actions"><button class="btn small" data-tenant="${esc(c.tenantId)}">${L('Kiracı bilgileri', 'Tenant')}</button><button class="btn small" data-tdocs="${esc(c.tenantId)}">${L('Belgeler', 'Documents')}</button><button class="btn small" data-deposit="${esc(c.tenantId)}">${L('Depozito', 'Deposit')}</button></div>
@@ -350,7 +371,7 @@ function leaseFormView() {
     signAt = old?.signedAt ? new Date(old.signedAt) : null,
     newId = old?.id || uid(),
     // Yalnız bu sözleşmeyle girilmiş tek depozito satırı buradan düzenlenir; birden fazlaysa Depozito ekranından
-    ownDep = old ? leaseDeposit(p, old).rows : [],
+    ownDep = old ? leaseDeposit(p, old).rows.filter(x => x.kind === 'received') : [],
     depRow = ownDep.length === 1 && ownDep[0].kind === 'received' ? ownDep[0] : null,
     depMany = ownDep.length > 1 || (ownDep.length === 1 && !depRow);
   let toAuto = !old,
@@ -413,7 +434,7 @@ function leaseFormView() {
       const bought = acqOf(p).date;
       if (bought && c.from < bought) h += `<span class="small late">⚠️ ${L(`Alış tarihinden (${fmtDate(bought)}) önce başlıyor`, `Starts before the purchase date (${fmtDate(bought)})`)}</span>`;
     }
-    note.innerHTML = h;
+    if (note._h !== h) note.innerHTML = note._h = h;
     $('#toYear', root) &&
       ($('#toYear', root).onclick = () => {
         ml('to').value = yearEnd(mv('from'));

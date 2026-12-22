@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.4.1';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -151,7 +151,7 @@ const fmtNum = n =>
   n === null || n === undefined || n === '' || isNaN(n)
     ? '–'
     : Number(n).toLocaleString(I18N.locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fmtMoney = (n, cur) => `${fmtNum(n)} ${CURS[cur]?.sym || cur}`;
+const fmtMoney = (n, cur) => `${fmtNum(n)}\u00a0${CURS[cur]?.sym || cur}`; // bölünmez boşluk: simge alt satıra düşmesin
 const fmtDate = iso =>
   iso ? (I18N.lang === 'en' ? iso.split('-').reverse().join('/') : iso.split('-').reverse().join('.')) : '';
 const parseAmount = v => {
@@ -309,7 +309,11 @@ function normalizeMoney(storeName, obj) {
 
 // Bellekteki kopya
 const D = { props: [], recurring: [], tx: [], taxes: [], docs: [], reminders: [] };
+/** Veri sürümü: her yüklemede artar. Pencere nasıl kapanırsa kapansın, arkadaki ekran eski veriyle çizilmişse yenilenir. */
+let dataRev = 0,
+  drawnRev = 0;
 async function loadAll() {
+  dataRev++;
   for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans'])
     D[s] = (await DB.all(s)).filter(x => !x.deleted);
   const validDate = x => Mortgage.valid(x.date);
@@ -847,6 +851,10 @@ function openModal(html, onMount) {
   onMount && onMount($('#modalBody'));
 }
 function closeModal() {
+  if (!$('#modal').classList.contains('hidden'))
+    setTimeout(() => {
+      if (drawnRev !== dataRev && $('#modal').classList.contains('hidden')) render();
+    }, 60);
   $('#modal').classList.add('hidden');
   document.body.classList.remove('modal-active');
   $('#modalBody').innerHTML = '';
@@ -906,6 +914,7 @@ async function deliver(blob, filename) {
 }
 
 function render() {
+  drawnRev = dataRev;
   document.documentElement.dataset.countryAccent = store('countryAccent') === false ? 'off' : 'on';
   cleanupCardDrag();
   const records = ['kayit', 'tekrar', 'ortak', ...SUB_VIEWS].includes(S.view);
