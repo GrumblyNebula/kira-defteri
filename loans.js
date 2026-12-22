@@ -59,7 +59,7 @@ function loanReminders(today, end) {
     const result = M.reminders(l, plans.get(l.id)?.rows || [], today, end).map(({ id, tarih, row }) => ({
       id,
       tarih,
-      metin: `${p.name} · ${l.name} · ${fmtMoney(row.amount, p.currency)} · ${L('Ödeme onaylanmadı. Vade', 'Payment unconfirmed. Due')} ${fmtDate(row.scheduled || row.date)}`,
+      metin: `${p.name} · ${l.name} · ${L('Ödeme onaylanmadı. Vade', 'Payment unconfirmed. Due')} ${fmtDate(row.scheduled || row.date)}`,
     }));
     if (l.notify && !l.closed) {
       for (const e of l.events.filter(e => ['rate', 'bank'].includes(e.kind))) {
@@ -77,8 +77,7 @@ function loanReminders(today, end) {
                   : mt('Taksit değişikliği|Payment change')) +
                 ' · ' +
                 fmtDate(e.date) +
-                ' · ' +
-                (e.kind === 'rate' ? e.value + '%' : fmtMoney(e.value, p.currency)),
+                (e.kind === 'rate' ? ' · ' + e.value + '%' : ''), // tutar yazılmaz: bu metin e-postaya gider
             });
         }
       }
@@ -664,6 +663,8 @@ function loanEdit(p, old, opts = {}) {
           changes = [...final.values()];
         }
         await financeCommit({ ...a, updatedAt: Date.now() }, changes);
+        const n = old ? 0 : await loanAskPast(p.id, a.id);
+        if (n) toast(L(`${n} taksit ödendi olarak kaydedildi`, `${n} instalments recorded as paid`), 4000);
         if (embedded) return a;
         closeModal();
         render();
@@ -874,6 +875,104 @@ function paymentRecord(p, l, x, t, { date, amount, interest, fx, verified, legac
     ];
   return rec;
 }
+/** Vadesi geçmiş, onaylanmamış taksitlerin kayıtları (eski kredi kayıtlarıyla eşleştirerek) */
+function loanPastRecords(p, l, from, to) {
+  const open = plans.get(l.id).rows.filter(
+    x => !x.actual && x.amount > 0 && x.date >= from && (x.scheduled || x.date) <= to,
+  );
+  const chosen = new Set(),
+    records = [],
+    skipped = [];
+  for (const x of open) {
+    const date = x.scheduled || x.date,
+      match = legacyPayments(p, l, x),
+      recSoon = D.recurring.some(
+        r =>
+          r.active !== false &&
+          r.propertyId === p.id &&
+          historicalLoanCategories.has(r.category) &&
+          (!r.start || r.start <= date.slice(0, 7)) &&
+          (!r.end || r.end >= date.slice(0, 7)),
+      );
+    const ambiguous = D.tx.some(
+      t =>
+        !t.loanId &&
+        !t.pending &&
+        t.propertyId === p.id &&
+        t.type === 'out' &&
+        historicalLoanCategories.has(t.category) &&
+        t.date.slice(0, 7) === date.slice(0, 7) &&
+        !chosen.has(t.id),
+    );
+    if (
+      recSoon ||
+      match.length > 1 ||
+      (match.length === 1 && chosen.has(match[0].id)) ||
+      (!match.length && ambiguous) ||
+      isPeriodLocked(p.id, date) ||
+      (match[0] && isPeriodLocked(p.id, match[0].date))
+    ) {
+      skipped.push(x);
+      continue;
+    }
+    const legacy = match[0];
+    if (legacy) chosen.add(legacy.id);
+    const rec = paymentRecord(
+      p,
+      l,
+      x,
+      { id: `mt_${l.id}_${x.date}`, pending: true },
+      {
+        date: legacy?.date || date,
+        amount: x.amount,
+        interest: x.estInterest,
+        verified: false,
+        legacy,
+      },
+    );
+    rec.closing = x.balance;
+    records.push(rec);
+  }
+  return { records, skipped };
+}
+async function loanCommitPast(l, records) {
+  // Recalculate balances from the combined ledger while preserving recorded interest values.
+  const result = M.plan(l, [...paid(l), ...records]);
+  for (const t of records) {
+    const x = loanRowFor(result.rows, t);
+    if (!x) throw Error('Missing payment calculation');
+    t.interest = x.estInterest;
+    t.principal = M.round(t.amount - t.interest);
+    t.closing = x.balance;
+    t.estimate = x.estInterest;
+  }
+  await DB.insertAll('tx', records.map(t => normalizeMoney('tx', t)), { replace: true });
+  await loadAll();
+  Sync.schedule();
+  GoogleRem.schedule();
+}
+/** Yeni kredi kaydedilirken: bugüne kadarki taksitler ödendi mi? Evet → hepsi aynı kayıtta işlenir. */
+async function loanAskPast(pid, lid) {
+  const l = loanBy(lid),
+    p = propById(pid);
+  if (!l || !p || plans.get(l.id)?.error) return 0;
+  const { records } = loanPastRecords(p, l, l.first || '0000-01-01', todayISO(p));
+  if (!records.length) return 0;
+  const a = records[0],
+    z = records.at(-1);
+  if (
+    !window.confirm(
+      L(
+        `Geçmiş ${records.length} taksit ödendi mi? (${fmtDate(a.date)} – ${fmtDate(z.date)}, ${fmtMoney(a.amount, p.currency)})\n\nTamam: hepsi kendi vadesiyle "ödendi" kaydedilir.\nVazgeç: şimdi işlenmez; sonra Mortgage sayfasından onaylarsın.`,
+        `Were the past ${records.length} instalments paid? (${fmtDate(a.date)} – ${fmtDate(z.date)})\n\nOK: all are recorded as paid on their due dates.\nCancel: not now; confirm later on the Mortgage page.`,
+      ),
+    )
+  )
+    return 0;
+  await loanCommitPast(l, records);
+  fillMissingRates().then(n => n && $('#modal').classList.contains('hidden') && S.view !== 'leaseform' && render()).catch(console.warn);
+  return records.length;
+}
 function loanBulk(p, l) {
   const rows = plans.get(l.id).rows;
   openModal(
@@ -884,62 +983,7 @@ function loanBulk(p, l) {
           to = mv('toDate');
         if (!M.valid(from) || !M.valid(to) || from > to || to > todayISO())
           throw Error(mt('Tarih aralığını kontrol edin|Check date range'));
-        const open = rows.filter(
-          x => !x.actual && x.amount > 0 && x.date >= from && (x.scheduled || x.date) <= to,
-        );
-        const chosen = new Set(),
-          records = [],
-          skipped = [];
-        for (const x of open) {
-          const date = x.scheduled || x.date,
-            match = legacyPayments(p, l, x),
-            recSoon = D.recurring.some(
-              r =>
-                r.active !== false &&
-                r.propertyId === p.id &&
-                historicalLoanCategories.has(r.category) &&
-                (!r.start || r.start <= date.slice(0, 7)) &&
-                (!r.end || r.end >= date.slice(0, 7)),
-            );
-          const ambiguous = D.tx.some(
-            t =>
-              !t.loanId &&
-              !t.pending &&
-              t.propertyId === p.id &&
-              t.type === 'out' &&
-              historicalLoanCategories.has(t.category) &&
-              t.date.slice(0, 7) === date.slice(0, 7) &&
-              !chosen.has(t.id),
-          );
-          if (
-            recSoon ||
-            match.length > 1 ||
-            (match.length === 1 && chosen.has(match[0].id)) ||
-            (!match.length && ambiguous) ||
-            isPeriodLocked(p.id, date) ||
-            (match[0] && isPeriodLocked(p.id, match[0].date))
-          ) {
-            skipped.push(x);
-            continue;
-          }
-          const legacy = match[0];
-          if (legacy) chosen.add(legacy.id);
-          const rec = paymentRecord(
-            p,
-            l,
-            x,
-            { id: `mt_${l.id}_${x.date}`, pending: true },
-            {
-              date: legacy?.date || date,
-              amount: x.amount,
-              interest: x.estInterest,
-              verified: false,
-              legacy,
-            },
-          );
-          rec.closing = x.balance;
-          records.push(rec);
-        }
+        const { records, skipped } = loanPastRecords(p, l, from, to);
         ml('bulkinfo').innerHTML =
           ms('Onaylanacak|To confirm', records.length) +
           ms('Mevcut kayıtla eşleşen|Matched to existing', records.filter(t => t.linkedLegacy).length) +
@@ -967,16 +1011,6 @@ function loanBulk(p, l) {
       mc('bulkApply', async () => {
         const records = preview();
         if (!records.length) return;
-        // Recalculate balances from the combined ledger while preserving recorded interest values.
-        const result = M.plan(l, [...paid(l), ...records]);
-        for (const t of records) {
-          const x = loanRowFor(result.rows, t);
-          if (!x) throw Error('Missing payment calculation');
-          t.interest = x.estInterest;
-          t.principal = M.round(t.amount - t.interest);
-          t.closing = x.balance;
-          t.estimate = x.estInterest;
-        }
         if (
           !confirm(
             mt(
@@ -985,13 +1019,10 @@ function loanBulk(p, l) {
           )
         )
           return;
-        await DB.insertAll('tx', records, { replace: true });
-        await loadAll();
-        Sync.schedule();
-        GoogleRem.schedule();
+        await loanCommitPast(l, records);
         closeModal();
         render();
-        fillMissingRates().catch(console.warn);
+        fillMissingRates().then(n => n && render()).catch(console.warn);
       });
     },
   );

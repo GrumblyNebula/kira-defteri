@@ -3,7 +3,7 @@
                    + bugün kapatırsak kalan anapara (bugünün kuruyla).
    Elimize geçen:  gelirler (kendi gününün kuruyla) + isteğe bağlı bugünkü değer.
    Birimler: TRY / USD / AUD / XAU (gram altın). Enflasyon: para biriminin kendi ülkesinin TÜFE'si (altında yok).
-   Veri: enflasyon IMF (yıllık ortalama TÜFE değişimi), altın freegoldapi (aylık, 2013–) + xaus (son 5 yıl günlük).
+   Veri: enflasyon gömülü tablo + Dünya Bankası (yıllık ortalama TÜFE değişimi), altın freegoldapi (aylık, 2013–) + xaus (son 5 yıl günlük).
    Elle girilen düzeltmeler pCloud'da _veri/ekveri.json dosyasında eşitlenir. */
 'use strict';
 
@@ -12,6 +12,14 @@ const GRAM_PER_OZ = 31.1034768;
 const CUR_COUNTRY = { TRY: 'TR', USD: 'US', AUD: 'AU' };
 const IMF_CODE = { TR: 'TUR', US: 'USA', AU: 'AUS' };
 const INV_FIRST_YEAR = 2013;
+/* Uygulamayla gelen tablo (yıllık ortalama TÜFE, %): 2012–2025 Dünya Bankası, diğerleri ve ABD 2025 IMF; 2026+ IMF tahmini.
+   İnternetten veri gelmese de hesap yapılır; yeni yılın kesin rakamı gelince üstüne yazılır. */
+const CPI_BASE = {
+  TR: { 2000: 55.0, 2001: 54.2, 2002: 45.1, 2003: 25.3, 2004: 8.6, 2005: 8.1, 2006: 9.6, 2007: 8.8, 2008: 10.4, 2009: 6.2, 2010: 8.6, 2011: 6.5, 2012: 8.89, 2013: 7.49, 2014: 8.85, 2015: 7.67, 2016: 7.78, 2017: 11.14, 2018: 16.33, 2019: 15.18, 2020: 12.28, 2021: 19.6, 2022: 72.31, 2023: 53.86, 2024: 58.51, 2025: 34.88, 2026: 31.2, 2027: 26.5, 2028: 20.6 },
+  US: { 2000: 3.4, 2001: 2.8, 2002: 1.6, 2003: 2.3, 2004: 2.7, 2005: 3.4, 2006: 3.2, 2007: 2.9, 2008: 3.8, 2009: -0.3, 2010: 1.6, 2011: 3.1, 2012: 2.07, 2013: 1.46, 2014: 1.62, 2015: 0.12, 2016: 1.26, 2017: 2.13, 2018: 2.44, 2019: 1.81, 2020: 1.23, 2021: 4.7, 2022: 8.0, 2023: 4.12, 2024: 2.95, 2025: 2.7, 2026: 3.6, 2027: 2.8, 2028: 2.1 },
+  AU: { 2000: 4.5, 2001: 4.4, 2002: 3.0, 2003: 2.7, 2004: 2.3, 2005: 2.7, 2006: 3.6, 2007: 2.4, 2008: 4.3, 2009: 1.8, 2010: 2.9, 2011: 3.4, 2012: 1.76, 2013: 2.45, 2014: 2.49, 2015: 1.51, 2016: 1.28, 2017: 1.95, 2018: 1.91, 2019: 1.61, 2020: 0.85, 2021: 2.86, 2022: 6.59, 2023: 5.6, 2024: 3.17, 2025: 2.87, 2026: 3.9, 2027: 3.1, 2028: 2.5 },
+};
+const CPI_BASE_EST = 2026;
 
 /* ---------- Ek veri: enflasyon ve altın ---------- */
 const ExtraData = {
@@ -20,9 +28,21 @@ const ExtraData = {
   manual: null, // {updatedAt, cpi:{TR:{y:pct}}, gold:{'YYYY-MM': usd}}
   async load() {
     if (this.manual) return;
-    this.cpi = (await DB.get('meta', 'cpi')) || { id: 'cpi', imf: {}, est: {} };
+    const c = (await DB.get('meta', 'cpi')) || {};
+    this.cpi = this.withBase(c.wb ? c : { id: 'cpi' });
     this.gold = (await DB.get('meta', 'gold')) || { id: 'gold', pts: [] };
     this.manual = (await DB.get('meta', 'extraData')) || { id: 'extraData', updatedAt: 0, cpi: {}, gold: {} };
+  },
+  /** Gömülü tablo + internetten gelen kesin rakamlar */
+  withBase(c) {
+    const imf = {},
+      est = {};
+    for (const co of Object.keys(CPI_BASE)) {
+      const got = c.wb?.[co] || {};
+      imf[co] = { ...CPI_BASE[co], ...got };
+      est[co] = Object.keys(imf[co]).map(Number).filter(y => y >= CPI_BASE_EST && !(y in got));
+    }
+    return { ...c, id: 'cpi', imf, est };
   },
   async saveManual() {
     this.manual.updatedAt = Date.now();
@@ -41,29 +61,27 @@ const ExtraData = {
     if (force || this.gold.fetched !== today) jobs.push(this.fetchGold());
     await Promise.all(jobs);
   },
+  /** Kesin yıllık rakamlar: Dünya Bankası (yılda bir güncellenir). Alınamazsa gömülü tablo geçerlidir. */
   async fetchCPI() {
+    const today = todayISO();
     try {
-      const r = await fetch('https://www.imf.org/external/datamapper/api/v1/PCPIPCH/TUR/USA/AUS', {
-        referrerPolicy: 'no-referrer',
-        cache: 'no-store',
-      });
+      const r = await fetch(
+        `https://api.worldbank.org/v2/country/TUR;USA;AUS/indicator/FP.CPI.TOTL.ZG?format=json&per_page=200&date=2020:${today.slice(0, 4)}`,
+        { referrerPolicy: 'no-referrer', cache: 'no-store', signal: rateTimeout() },
+      );
       if (!r.ok) throw Error('HTTP ' + r.status);
       const j = await r.json(),
-        v = j?.values?.PCPIPCH || {},
-        imf = {},
-        thisYear = +todayISO().slice(0, 4);
-      for (const [c, code] of Object.entries(IMF_CODE)) {
-        imf[c] = {};
-        for (const [y, x] of Object.entries(v[code] || {})) if (+y >= 2000 && Number.isFinite(+x)) imf[c][y] = Math.round(+x * 100) / 100;
+        wb = {};
+      for (const x of (Array.isArray(j) && j[1]) || []) {
+        const c = Object.keys(IMF_CODE).find(k => IMF_CODE[k] === x?.countryiso3code);
+        if (c && x.value != null && Number.isFinite(+x.value)) (wb[c] = wb[c] || {})[x.date] = Math.round(+x.value * 100) / 100;
       }
-      if (!Object.keys(imf.TR || {}).length) throw Error(L('IMF yanıtı boş', 'Empty IMF response'));
-      // IMF'nin içinde bulunulan yıl ve sonrası tahmindir
-      const est = Object.fromEntries(Object.keys(IMF_CODE).map(c => [c, Object.keys(imf[c]).filter(y => +y >= thisYear - 1).map(Number)]));
-      this.cpi = { id: 'cpi', fetched: todayISO(), imf, est, error: '' };
+      if (!Object.keys(wb.TR || {}).length) throw Error(L('yanıt boş', 'empty response'));
+      this.cpi = this.withBase({ wb, fetched: today, error: '' });
+      await DB.put('meta', { id: 'cpi', wb, fetched: today, error: '' });
     } catch (e) {
-      this.cpi = { ...this.cpi, id: 'cpi', error: L('Enflasyon verisi alınamadı: ', 'Inflation data failed: ') + e.message };
+      this.cpi = { ...this.withBase(this.cpi || {}), error: L('Yeni veri alınamadı; uygulamadaki tablo kullanılıyor', 'No new data; the built-in table is used') };
     }
-    await DB.put('meta', this.cpi);
   },
   async fetchGold() {
     const pts = new Map((this.gold.pts || []).map(([d, p, s]) => [d, { p, s: s || 'f' }])),
@@ -117,7 +135,7 @@ const ExtraData = {
     this.gold = { id: 'gold', fetched: errs.length === 2 ? this.gold.fetched || '' : todayISO(), pts: arr, src, error: errs.join(' · ') };
     await DB.put('meta', this.gold);
   },
-  /** Yıllık enflasyon (%): elle girilen > IMF; yoksa en yakın bilinen yıl */
+  /** Yıllık enflasyon (%): elle girilen > tablo; yoksa en yakın bilinen yıl */
   cpiPct(country, year) {
     const m = this.manual?.cpi?.[country]?.[year];
     if (Number.isFinite(m)) return m;
@@ -204,8 +222,18 @@ const ExtraData = {
 };
 
 /* ---------- Hesap ---------- */
-const invPrefs = () => ({ unit: 'USD', value: true, infl: false, ...(store('invPrefs') || {}) });
-const setInvPrefs = o => store('invPrefs', { ...invPrefs(), ...o });
+/** Enflasyon kutusu birim başına hatırlanır; TL'de kendiliğinden açıktır (enflasyonsuz TL oranı yanıltır) */
+const invPrefs = () => {
+  const o = { unit: 'USD', value: true, inflBy: {}, ...(store('invPrefs') || {}) };
+  return { ...o, infl: o.unit !== 'XAU' && (o.inflBy[o.unit] ?? o.unit === 'TRY') };
+};
+const setInvPrefs = ({ infl, ...o }) => {
+  const cur = invPrefs(),
+    next = { ...cur, ...o };
+  if (infl !== undefined) next.inflBy = { ...cur.inflBy, [next.unit]: infl };
+  delete next.infl;
+  store('invPrefs', next);
+};
 function fmtUnit(v, unit) {
   if (v == null || !Number.isFinite(v)) return '—';
   if (unit === 'XAU') return fmtNum(Math.round(v * 10) / 10) + ' gr';
@@ -351,7 +379,7 @@ function ringSVG(ratio, size = 104) {
     pct = ratio == null ? 0 : Math.max(0, ratio),
     shown = Math.min(1, pct),
     col = pct >= 1 ? INV_C.ok : pct >= 0.5 ? INV_C.in : INV_C.out;
-  return `<svg class="inv-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${L('Amortisman', 'Payback')} %${Math.round(pct * 100)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${INV_C.gray}" stroke-width="10"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(shown * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 6}" text-anchor="middle" fill="currentColor" font-size="${size > 80 ? (pct >= 10 ? 16 : 20) : 11}" font-weight="600">${ratio == null ? '—' : size <= 80 && pct >= 10 ? '%999+' : pct >= 100 ? '%9999+' : '%' + Math.round(pct * 100)}</text></svg>`;
+  return `<svg class="inv-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${L('Amortisman', 'Payback')} ${ratio == null ? '—' : '%' + Math.round(pct * 100)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${INV_C.gray}" stroke-width="10"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(shown * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 6}" text-anchor="middle" fill="currentColor" font-size="${size > 80 ? (pct >= 10 ? 16 : 20) : 11}" font-weight="600">${ratio == null ? '—' : size <= 80 && pct >= 10 ? '%999+' : pct >= 100 ? '%9999+' : '%' + Math.round(pct * 100)}</text></svg>`;
 }
 /** Birikimli çizgi: harcanan ve gelen; bugün noktasında kalan borç eklenmiş seviye ve başa baş tahmini */
 function cumulativeSVG(z) {
@@ -505,8 +533,8 @@ function invDataNotes(zs, o) {
       est = ExtraData.cpi?.est?.[c] || [];
     notes.push(
       L(
-        `Enflasyon: ${c} TÜFE (IMF yıllık ortalama${est.length ? `; ${est.join(', ')} tahmin` : ''}). Ayarlar'dan düzeltilebilir.`,
-        `Inflation: ${c} CPI (IMF annual average${est.length ? `; ${est.join(', ')} estimates` : ''}). Editable in Settings.`,
+        `Enflasyon: ${c} TÜFE (yıllık ortalama${est.length ? `; ${est.join(', ')} tahmin` : ''}). Ayarlar'dan düzeltilebilir.`,
+        `Inflation: ${c} CPI (annual average${est.length ? `; ${est.join(', ')} estimates` : ''}). Editable in Settings.`,
       ),
     );
   }
@@ -598,6 +626,21 @@ function viewAmort() {
             : z.net12 <= 0 && z.outTotal
               ? L('Son 12 ayda net gelir yok; tahmin yapılamıyor', 'No net income in the last 12 months')
               : '';
+    if (z.count && z.missing === z.count) {
+      const why =
+        o.infl && ExtraData.cpiFactor(CUR_COUNTRY[o.unit], todayISO(p)) == null
+          ? L('Enflasyon verisi yok, hesaplanamadı.', 'No inflation data; cannot be calculated.')
+          : o.unit === 'XAU' && !ExtraData.goldLast()
+            ? L('Altın fiyatı yok, hesaplanamadı.', 'No gold price; cannot be calculated.')
+            : L('Kayıtların kuru henüz alınamadı, hesaplanamadı.', 'Exchange rates are missing; cannot be calculated.');
+      $('#invBody').innerHTML = `<div class="card empty">${why}<br><button class="btn small" id="invRetry" style="margin-top:10px">${L('Tekrar dene', 'Try again')}</button></div>`;
+      $('#invRetry').onclick = async () => {
+        await ExtraData.refresh(true);
+        await fillMissingRates().catch(console.warn);
+        render();
+      };
+      return;
+    }
     $('#invBody').innerHTML = `<div class="card inv-hero">${ringSVG(z.ratio)}<div class="inv-nums">
       <div class="spread"><span>${L('Elimizden çıkan', 'Spent')}</span><b>${fmtUnit(z.outTotal, o.unit)}</b></div>
       ${z.debt ? `<div class="spread small muted"><span>${L('…kalan borç dahil (bugün)', '…incl. remaining debt (today)')}</span><span>${fmtUnit(z.debt, o.unit)}</span></div>` : ''}
@@ -628,7 +671,7 @@ function extraDataCardHTML() {
       est = (c.est?.[co] || []).includes(y);
     return `<td><input class="inp cpi-in" data-c="${co}" data-y="${y}" inputmode="decimal" value="${Number.isFinite(man) ? esc(String(man).replace('.', ',')) : ''}" placeholder="${Number.isFinite(imf) ? esc(String(imf).replace('.', ',')) + (est ? '*' : '') : '—'}"></td>`;
   };
-  return `<p class="small" style="margin-top:0">${L('Amortisman ekranı için. Enflasyon IMF\'den (yıllık ortalama TÜFE, %), altın freegoldapi (2013–2021 aylık) ve xaus\'tan (son 5 yıl günlük) gelir. Gri değerler IMF\'nin; kutuya yazarsan seninki kullanılır (* = tahmin).', 'For the payback screen. Inflation from the IMF (annual average CPI, %), gold from freegoldapi (monthly 2013–2021) and xaus (daily, last 5 years). Grey values are the IMF\'s; type to override (* = estimate).')}</p>
+  return `<p class="small" style="margin-top:0">${L('Amortisman ekranı için. Enflasyon tablosu uygulamanın içinde gelir (yıllık ortalama TÜFE, %; Dünya Bankası ve IMF), yeni yıllar internetten tamamlanır; altın freegoldapi (2013–2021 aylık) ve xaus\'tan (son 5 yıl günlük) gelir. Gri değerler hazır tablonun; kutuya yazarsan seninki kullanılır (* = tahmin).', 'For the payback screen. Inflation comes built in (annual average CPI, %; World Bank and IMF) and new years are filled online; gold from freegoldapi (monthly 2013–2021) and xaus (daily, last 5 years). Grey values are built in; type to override (* = estimate).')}</p>
   <div class="cpi-wrap"><table class="cpi-table"><thead><tr><th>${L('Yıl', 'Year')}</th><th>TR</th><th>US</th><th>AU</th></tr></thead><tbody>${years
     .map(y => `<tr><th>${y}</th>${['TR', 'US', 'AU'].map(co => cell(co, y)).join('')}</tr>`)
     .join('')}</tbody></table></div>

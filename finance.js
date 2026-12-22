@@ -6,12 +6,23 @@ async function localCheckpoint() {
     await DB.put('meta', { id: 'before0112', snapshot, at: Date.now() });
 }
 function validateBackup(data) {
-  const bad = () => {
+  // Hata hangi kayıtta, adıyla söylenir ("Ev · sözleşme 01.09.2022")
+  let where = '';
+  const names = new Map((Array.isArray(data?.props) ? data.props : []).filter(Boolean).map(p => [p.id, p.name]));
+  const STORES = {
+    props: L('mülk', 'property'),
+    recurring: L('tekrarlayan', 'recurring'),
+    loans: L('kredi', 'loan'),
+    docs: L('belge', 'document'),
+    tx: L('kayıt', 'entry'),
+    reminders: L('hatırlatma', 'reminder'),
+  };
+  const bad = detail => {
+    const at = [where, detail].filter(Boolean).join(' · ');
     throw Error(
-      L(
-        'Geçersiz yedek. İçerik, tarih veya tutar hatalı.',
-        'Invalid backup. Check structure, dates and amounts.',
-      ),
+      at
+        ? L(`Veride hatalı kayıt var: ${at}`, `Invalid record: ${at}`)
+        : L('Geçersiz yedek. İçerik, tarih veya tutar hatalı.', 'Invalid backup. Check structure, dates and amounts.'),
     );
   };
   if (!data || data.app !== 'kira-defteri' || !Array.isArray(data.props) || !Array.isArray(data.tx)) bad();
@@ -20,6 +31,14 @@ function validateBackup(data) {
       list = data[s] === undefined ? [] : data[s];
     if (!Array.isArray(list)) bad();
     for (const x of list) {
+      where = !x
+        ? STORES[s]
+        : s === 'props'
+          ? String(x.name || x.id).slice(0, 60)
+          : [names.get(x.propertyId), STORES[s], x.desc || x.title || x.name || x.filename, Mortgage.valid(x.date) ? fmtDate(x.date) : '']
+              .filter(Boolean)
+              .join(' · ')
+              .slice(0, 140);
       if (
         !x ||
         typeof x.id !== 'string' ||
@@ -43,7 +62,12 @@ function validateBackup(data) {
       if (['tx', 'reminders'].includes(s) && !Mortgage.valid(x.date)) bad();
       if (
         s === 'recurring' &&
-        ([x.start, x.end].some(v => v && !Mortgage.valid(v + '-01')) || (x.start && x.end && x.start > x.end))
+        ([x.start, x.end].some(v => v && !Mortgage.valid(v + '-01')) ||
+          (x.start && x.end && x.start > x.end) ||
+          (x.freq != null && !['month', 'year'].includes(x.freq)) ||
+          (x.steps != null &&
+            (!Array.isArray(x.steps) ||
+              x.steps.some(y => !y || !Mortgage.valid(y.from + '-01') || !Number.isFinite(y.amount) || y.amount < 0))))
       )
         bad();
       if (

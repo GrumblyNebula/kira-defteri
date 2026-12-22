@@ -103,34 +103,6 @@ function bindOzetNotes() {
     });
 }
 
-/** Evin Notlar bölümü */
-function notesView() {
-  const p = propById(S.propOpen || S.propId);
-  if (!p) return subBack();
-  const today = todayISO(),
-    next = c => occurrences(c, today, addDays(today, 800))[0] || null,
-    rems = D.reminders
-      .filter(r => r.propertyId === p.id && r.active !== false && next(r))
-      .sort((a, b) => next(a).localeCompare(next(b)));
-  const remHTML = rems.length
-    ? `<div class="card">${rems
-        .map(
-          c =>
-            `<div class="due clickable" data-rem="${esc(c.id)}"><div><div class="t" data-no-i18n>⏰ ${esc(c.title)}</div><div class="s">${fmtDate(next(c))}${next(c) === today ? ' · ' + L('bugün', 'today') : ''}${c.noteId ? ' · ' + L('nottan', 'from note') : ''}</div></div><span class="muted">›</span></div>`,
-        )
-        .join('')}</div>`
-    : '';
-  $('#view').innerHTML =
-    sectionHead(p, L('Notlar', 'Notes')) +
-    `<div class="row" style="gap:8px;margin:4px 0 10px"><button class="btn primary" id="noteNew">+ ${L('Not', 'Note')}</button><button class="btn" id="remNewProp">+ ${L('Hatırlatma', 'Reminder')}</button></div>` +
-    notesFeedHTML(noteItems([p]), remHTML) +
-    `<p class="muted small">${L('Sabitlenen notlar ve bitiş tarihine kadar aktif notlar en üstte durur (Özet\'te de). Hatırlatma e-postasına sadece not başlığı ve ev adı gider.', 'Pinned notes and notes active until their end date stay on top (also on Summary). Reminder e-mails contain only the note title and property name.')}</p>`;
-  $('#subBack').onclick = subBack;
-  bindNoteRows($('#view'));
-  $('#noteNew').onclick = () => noteForm(p);
-  $('#remNewProp').onclick = () => reminderForm({ propertyId: p.id });
-  $$('[data-rem]').forEach(x => (x.onclick = () => openReminder(x.dataset.rem)));
-}
 /** Hatırlatmayı aç: nota bağlıysa notu, değilse hatırlatma formunu */
 function openReminder(id) {
   const r = D.reminders.find(x => x.id === id);

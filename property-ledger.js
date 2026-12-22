@@ -468,6 +468,9 @@ function purchaseForm(p) {
       };
       const setPay = m => {
         financed = m === 'loan';
+        // Peşin iken bedelden kendiliğinden dolan tutar krediliye geçince silinir (peşinat elle yazılır)
+        const autoRow = $('#acq_payment .acq-row[data-auto="1"]', root);
+        if (financed && autoRow) $('[data-f="amount"]', autoRow).value = '';
         $$('#aPay button', root).forEach(b => b.classList.toggle('on', b.dataset.pay === m));
         $('#aLoanBox', root).hidden = !financed;
         $('#aPayHint', root).textContent = financed
@@ -506,6 +509,17 @@ function purchaseForm(p) {
         if (price) h += ms('Toplam yatırım|Total investment', fmtMoney(price + costs, cur)) + '<div class="right small muted" id="sumFx"></div>';
         if (paid) h += ms('Cebimizden ödenen|Paid from our pocket', fmtMoney(paid, cur));
         if (financed && price && paid) h += ms('Krediyle ödenen (kalan)|Paid by the loan (rest)', fmtMoney(Math.max(0, price - paid), cur));
+        // Peşinat + kredi = bedel mi?
+        const borrowed = !financed ? null : loan ? (loanModel(loan) === 'annuity' ? loan.balance : null) : num(ml('a_balance')?.value);
+        const tot = Money.add(paid, borrowed || 0);
+        if (price && paid && (borrowed > 0 || !financed)) {
+          const diff = Money.add(tot, -price),
+            left = financed ? `${fmtMoney(paid, cur)} + ${fmtMoney(borrowed, cur)} = ${fmtMoney(tot, cur)}` : fmtMoney(paid, cur);
+          h +=
+            Math.abs(diff) < 0.01
+              ? `<p class="small pos">${left} ✓</p>`
+              : `<p class="small late">⚠️ ${financed ? L('Peşinat + kredi', 'Deposit + loan') : L('Ödemeler', 'Payments')}: ${left}. ${diff > 0 ? L(`Alış bedelinden ${fmtMoney(diff, cur)} fazla.`, `${fmtMoney(diff, cur)} more than the price.`) : L(`Alış bedelinden ${fmtMoney(-diff, cur)} eksik.`, `${fmtMoney(-diff, cur)} less than the price.`)}</p>`;
+        }
         $('#acq_sum', root).innerHTML = h;
         if (price && Mortgage.valid(date)) {
           const v = await FX.all(price, cur, date),
@@ -543,9 +557,18 @@ function purchaseForm(p) {
         if (e.target.id === 'ml_aPrice' || e.target.id === 'ml_aDate') autoFill();
         if (!e.target.closest('#acqLoan')) sum();
       });
+      // Alış tarihi değişince eski alış tarihini taşıyan ödeme/masraf satırları da taşınır (kurları kayıtta yenilenir)
+      let lastDate = a.date;
       form.addEventListener('change', e => {
-        if (e.target.id === 'ml_aDate') autoFill();
-        if (!e.target.closest('#acqLoan')) sum();
+        if (e.target.id === 'ml_aDate') {
+          autoFill();
+          const d = mv('aDate');
+          if (Mortgage.valid(d)) {
+            if (lastDate) for (const i of $$('.acq-row [data-f="date"]', root)) if (i.value === lastDate) i.value = d;
+            lastDate = d;
+          }
+        }
+        if (!e.target.closest('#acqLoan') || e.target.id === 'ml_a_balance') sum();
       });
       bindRows();
       setPay(financed ? 'loan' : 'cash');
@@ -574,6 +597,8 @@ function purchaseForm(p) {
         }
         for (const r of cost) if (!r.desc) r.desc = r.type && r.type !== 'other' ? acqTypeInfo(p, r.type).label : '';
         if (cost.some(r => !r.desc)) bad(L('"Diğer" türündeki masrafın adını yaz.', 'Name each "Other" cost.'));
+        const early = date ? D.tx.filter(t => t.propertyId === p.id && !Categories.isAcq(t) && !t.pending && t.date < date) : [];
+        if (early.length && date !== a.date && !window.confirm(L(`${early.length} gelir/gider kaydı yeni alış tarihinden (${fmtDate(date)}) önce kalıyor. Yine de kaydedilsin mi?`, `${early.length} entries are dated before the new purchase date. Save anyway?`))) return;
         const res = mv('aRes');
         if (res && !Mortgage.valid(res)) bad(L('Mukimlik tarihini kontrol et.', 'Check residency date.'));
         // Gömülü kredi formu: doldurulduysa önce doğrula (hatalıysa hiçbir şey kaydedilmez)
@@ -745,21 +770,6 @@ function leaseData(p, raw = D.recurring) {
 function leaseEnd(c) {
   return c.ended || c.to || '9999-12-31';
 }
-function leaseStatus(c, t = todayISO()) {
-  return c.ended && c.ended <= t
-    ? c.reason === 'renewed'
-      ? L('Yenilendi', 'Renewed')
-      : c.reason === 'ended'
-        ? L('Sona erdi', 'Ended')
-        : L('Feshedildi', 'Terminated')
-    : c.from > t
-      ? L('Bekliyor', 'Upcoming')
-      : leaseEnd(c) < t
-        ? L('Sona erdi', 'Ended')
-        : leaseEnd(c) <= addDays(t, 30)
-          ? L('Yakında bitecek', 'Expiring soon')
-          : L('Aktif', 'Active');
-}
 function rentAt(c, date) {
   return (
     [...(c.rents || [])]
@@ -786,7 +796,7 @@ function leaseRules(props, raw) {
         category: 'Kira',
         desc: L('Kira', 'Rent'),
         day: c.day || 1,
-        start: (c.track || c.from || '9999-12-31').slice(0, 7),
+        start: (c.from || '9999-12-31').slice(0, 7),
         end: end === '9999-12-31' ? '' : end.slice(0, 7),
         amount: rentAt(c, todayISO()) || c.rents?.[0]?.amount || 0,
         active: !!c.auto && isRental(p) && !p.archived && !!c.from,
@@ -801,682 +811,30 @@ function recurrenceAt(r, k) {
   if (r.active === false || (r.start && k < r.start) || (r.end && k > r.end) || (r.skips || []).includes(k))
     return null;
   if (r.leaseId) {
-    const c = r.lease,
-      amount = rentAt(c, date);
-    if (date < c.from || date < (c.track || c.from) || date > leaseEnd(c) || !(amount > 0)) return null;
+    const c = r.lease;
+    let amount = rentAt(c, date);
+    if (date < c.from || date > leaseEnd(c)) return null;
+    // Fesihte son ayın kirası kısmi alındıysa o tutar, hiç alınmadıysa 0 (beklenmez)
+    if (c.ended && c.reason === 'terminated' && Number.isFinite(c.lastRent) && k === leaseLastPeriod(c)) amount = c.lastRent;
+    if (!(amount > 0)) return null;
     return { r: { ...r, amount }, date };
   }
-  return { r, date };
+  // Yılda bir (DASK, emlak vergisi): başlangıç ayının yıl dönümleri
+  if (r.freq === 'year' && r.start && k.slice(5) !== r.start.slice(5)) return null;
+  const amount = recAmount(r, k);
+  return { r: amount === r.amount ? r : { ...r, amount }, date };
 }
-function leaseCollected(p, c) {
-  // Only entries explicitly tied to this recurrence are definitely attributable.
-  const rows = D.tx.filter(
-    t =>
-      !t.pending &&
-      t.propertyId === p.id &&
-      t.type === 'in' &&
-      t.category === 'Kira' &&
-      ((t.recurringId === c.recId &&
-        t.recurPeriod &&
-        t.recurPeriod >= c.from.slice(0, 7) &&
-        t.recurPeriod <= leaseEnd(c).slice(0, 7)) ||
-        (!t.recurringId && c.from && t.date >= c.from && t.date <= leaseEnd(c))),
-  );
-  const end = [todayISO(), leaseEnd(c)].sort()[0],
-    start = c.from;
-  if (!Mortgage.valid(start) || end < start) return { count: 0, total: 0, avg: 0, expected: 0, estimated: 0 };
-  let expected = 0,
-    count = 0;
-  for (let d = start.slice(0, 7) + '-01'; d <= end && count < 2400; d = Mortgage.month(d, 1, 1)) {
-    const dt = d.slice(0, 7) + '-' + pad(Math.min(c.day, lastDay(+d.slice(0, 4), +d.slice(5, 7))));
-    if (dt < start || dt > end) continue;
-    expected += rentAt(c, dt);
-    count++;
-  }
-  const total = Money.sum(rows, t => t.amount || 0);
-  return { count, total, avg: count ? total / count : 0, expected, estimated: count ? expected / count : 0 };
+/** Tekrarlayanın o aydaki tutarı: "şu aydan itibaren" satırlarının en sonuncusu, yoksa ilk tutar */
+function recAmount(r, k) {
+  const s = (r.steps || []).filter(x => x.from <= k).sort((a, b) => a.from.localeCompare(b.from)).at(-1);
+  return s ? s.amount : r.amount;
 }
-function leaseView() {
-  const p = propById(S.propOpen);
-  if (!p || !isRental(p)) return subBack();
-  const { leases, tenants } = leaseData(p),
-    sorted = [...leases].sort((a, b) => b.from.localeCompare(a.from));
-  $('#view').innerHTML =
-    sectionHead(p, L('Kiracı bilgileri', 'Tenants')) +
-    '<div class="spread section-title"><h3>' +
-    L('Kiracılık geçmişi', 'Rental history') +
-    '</h3><button class="btn small primary" id="leaseAdd">+ ' +
-    L('Sözleşme', 'Lease') +
-    '</button></div>' +
-    (sorted.length
-      ? sorted
-          .map(c => {
-            const t = tenants.find(x => x.id === c.tenantId),
-              s = leaseCollected(p, c);
-            return (
-              '<div class="card lease-card"><button class="history-row" data-lease="' +
-              esc(c.id) +
-              '"><div class="spread"><strong>' +
-              esc(t?.name || '—') +
-              '</strong><span class="tag ' +
-              (leaseEnd(c) < todayISO() ? '' : 'in') +
-              '">' +
-              leaseStatus(c) +
-              '</span></div><p class="small muted">' +
-              (c.from ? fmtDate(c.from) : '—') +
-              ' – ' +
-              (leaseEnd(c) === '9999-12-31' ? L('Devam ediyor', 'Ongoing') : fmtDate(leaseEnd(c))) +
-              '</p>' +
-              (t?.note ? '<p class="small tenant-note">' + esc(t.note) + '</p>' : '') +
-              (() => {
-                const dep = t ? (t.deposits || []) : [],
-                  held = dep.length ? Money.sum(dep, depSigned) : 0,
-                  pend = dep.filter(x => x.planned).length;
-                return dep.length
-                  ? ms('Depozito (emanet)|Deposit held', fmtMoney(held, p.currency) + (pend ? ' · ' + pend + ' ' + L('bekleyen taksit', 'pending') : ''))
-                  : '';
-              })() +
-              ms('Ortalama sözleşme kirası|Average contractual rent', fmtMoney(s.estimated, p.currency)) +
-              ms('Ortalama tahsilat|Average collected rent', fmtMoney(s.avg, p.currency)) +
-              '<span class="small muted">' +
-              L('Aylık vade', 'Monthly due') +
-              ' · ' +
-              s.count +
-              '</span></button><div class="row"><button class="btn" data-tenant="' +
-              esc(c.tenantId) +
-              '">' +
-              L('Kiracı bilgileri', 'Tenant details') +
-              '</button><button class="btn" data-tdocs="' +
-              esc(c.tenantId) +
-              '">' +
-              L('Belgeler', 'Documents') +
-              '</button><button class="btn" data-deposit="' +
-              esc(c.tenantId) +
-              '">' +
-              L('Depozito', 'Deposit') +
-              '</button></div><div class="row"><button class="btn small" data-leasebulk="' +
-              esc(c.id) +
-              '">' +
-              L('Geçmiş kiraları onayla', 'Confirm past rents') +
-              '</button></div><div class="row cal-row"><span class="small muted">📅 ' +
-              L('Takvime ekle', 'Add to calendar') +
-              ':</span><button class="btn small" data-calsign="' +
-              esc(c.id) +
-              '">' +
-              (leaseIsRenewal(p, c) ? L('Yenileme', 'Renewal') : L('Kontrat', 'Lease')) +
-              '</button>' +
-              (leaseEnd(c) !== '9999-12-31' ? '<button class="btn small" data-calend="' + esc(c.id) + '">' + L('Bitiş', 'End') + '</button>' : '') +
-              (c.rents || [])
-                .slice(1)
-                .map(r => '<button class="btn small" data-calraise="' + esc(c.id) + '|' + esc(r.date) + '">' + L('Artış', 'Increase') + ' ' + fmtDate(r.date) + '</button>')
-                .join('') +
-              '</div></div>'
-            );
-          })
-          .join('')
-      : '<div class="card empty">' + L('Henüz sözleşme yok', 'No leases yet') + '</div>') +
-    '<button class="btn block" id="leaseTimeline" ' +
-    (!sorted.length ? 'disabled' : '') +
-    '>' +
-    L(
-      S.leaseTimeline ? 'Zaman çizelgesini gizle' : 'Zaman çizelgesi',
-      S.leaseTimeline ? 'Hide timeline' : 'Timeline',
-    ) +
-    '</button><div id="leaseTimelineBody"></div>';
-  $('#subBack').onclick = subBack;
-  $('#leaseAdd').onclick = () => leaseForm(p);
-  const leaseById = id => leaseData(propById(p.id)).leases.find(c => c.id === id);
-  $$('[data-leasebulk]').forEach(b => (b.onclick = () => leaseBulkRents(propById(p.id), leaseById(b.dataset.leasebulk))));
-  $$('[data-calsign]').forEach(b => (b.onclick = () => calendarDialog(leaseSignEvent(propById(p.id), leaseById(b.dataset.calsign)))));
-  $$('[data-calend]').forEach(b => (b.onclick = () => calendarDialog(leaseEndEvent(propById(p.id), leaseById(b.dataset.calend)))));
-  $$('[data-calraise]').forEach(b => {
-    const [cid, date] = b.dataset.calraise.split('|');
-    b.onclick = () => {
-      const c = leaseById(cid);
-      calendarDialog(leaseRaiseEvent(propById(p.id), c, c.rents.find(r => r.date === date)));
-    };
-  });
-  $$('[data-lease]').forEach(
-    b =>
-      (b.onclick = () =>
-        leaseForm(
-          p,
-          leases.find(c => c.id === b.dataset.lease),
-        )),
-  );
-  $$('[data-tenant]').forEach(
-    b =>
-      (b.onclick = () =>
-        tenantForm(
-          p,
-          tenants.find(t => t.id === b.dataset.tenant),
-        )),
-  );
-  $$('[data-deposit]').forEach(
-    b =>
-      (b.onclick = () =>
-        tenantDeposits(
-          p,
-          tenants.find(t => t.id === b.dataset.deposit),
-        )),
-  );
-  $$('[data-tdocs]').forEach(
-    b =>
-      (b.onclick = () =>
-        tenantDocuments(
-          p,
-          tenants.find(t => t.id === b.dataset.tdocs),
-        )),
-  );
-  $('#leaseTimeline').onclick = () => {
-    S.leaseTimeline = !S.leaseTimeline;
-    render();
-  };
-  if (S.leaseTimeline && sorted.length) {
-    const asc = sorted.filter(c => Mortgage.valid(c.from) && c.from <= todayISO()).reverse(),
-      parts = [];
-    let last = null;
-    for (const c of asc) {
-      if (last && c.from > addDays(last, 1))
-        parts.push({
-          name: L('Boş dönem', 'Vacant'),
-          start: addDays(last, 1),
-          end: addDays(c.from, -1),
-          empty: true,
-        });
-      let end = [leaseEnd(c), todayISO()].sort()[0];
-      if (end < c.from) continue;
-      parts.push({ name: tenants.find(t => t.id === c.tenantId)?.name || '—', start: c.from, end });
-      if (!last || end > last) last = end;
-    }
-    if (last && last < todayISO())
-      parts.push({ name: L('Boş dönem', 'Vacant'), start: addDays(last, 1), end: todayISO(), empty: true });
-    const days = x => Math.max(1, Math.round((Date.parse(x.end) - Date.parse(x.start)) / 864e5) + 1),
-      total = parts.reduce((n, x) => n + days(x), 0),
-      vacant = parts.filter(x => x.empty).reduce((n, x) => n + days(x), 0);
-    $('#leaseTimelineBody').innerHTML =
-      '<div class="card timeline"><div class="timeline-bar">' +
-      parts
-        .map(
-          x =>
-            '<span class="' +
-            (x.empty ? 'vacant' : 'occupied') +
-            '" style="flex:' +
-            days(x) +
-            '" title="' +
-            esc(x.name) +
-            '"></span>',
-        )
-        .join('') +
-      '</div>' +
-      parts
-        .map(
-          x =>
-            '<div class="timeline-row ' +
-            (x.empty ? 'vacant' : '') +
-            '"><strong>' +
-            esc(x.name) +
-            '</strong><small>' +
-            fmtDate(x.start) +
-            ' – ' +
-            fmtDate(x.end) +
-            '</small></div>',
-        )
-        .join('') +
-      (total ? ms('Boş geçen süre|Vacancy', fmtNum((vacant / total) * 100) + '%') : '') +
-      '</div>';
-  }
-}
-/** Sözleşmenin geçmiş kiralarını tek seferde onayla: her ay kendi vade tarihi ve o günün kuruyla.
- *  Zaten kaydı olan aylar (bu sözleşmeden ya da elle) atlanır. */
-function leaseBulkRents(p, c) {
-  if (!c) return;
-  const today = todayISO(p),
-    first = (c.track && c.track > c.from ? c.track : c.from).slice(0, 7),
-    last = [leaseEnd(c), today].sort()[0].slice(0, 7);
-  const monthsBetween = (a, b) => {
-    const out = [];
-    let [y, m] = a.split('-').map(Number);
-    const [y2, m2] = b.split('-').map(Number);
-    while (y < y2 || (y === y2 && m <= m2)) {
-      out.push(`${y}-${String(m).padStart(2, '0')}`);
-      if (++m > 12) {
-        m = 1;
-        y++;
-      }
-      if (out.length > 600) break;
-    }
-    return out;
-  };
-  const due = (a, b) =>
-    monthsBetween(a, b)
-      .flatMap(k => plannedForMonth(k, p.id).filter(x => x.r.leaseId === c.id && x.dueDate <= today))
-      .filter((x, i, arr) => arr.findIndex(y => y.key === x.key) === i);
-  if (!c.auto)
-    return toast(L('Bu sözleşmede otomatik kira takibi kapalı. Sözleşmeyi düzenleyip açın.', 'Automatic rent is off for this lease. Edit the lease to turn it on.'), 5000);
-  openModal(
-    '<h3>' +
-      L('Geçmiş kiraları onayla', 'Confirm past rents') +
-      '</h3><div class="mlform"><p class="small muted">' +
-      L(
-        'Seçtiğin aylardaki kiralar, her biri kendi vade tarihi ve o günün kuruyla "yattı" olarak kaydedilir. Kaydı olan aylar atlanır.',
-        'Rents in the chosen months are recorded as received on their own due dates with that day’s rate. Months already recorded are skipped.',
-      ) +
-      '</p><div class="fields2"><label class="fld"><span>' +
-      L('İlk ay', 'From') +
-      '</span><input class="inp" type="month" id="lbFrom" value="' +
-      first +
-      '" min="' +
-      first +
-      '" max="' +
-      last +
-      '"></label><label class="fld"><span>' +
-      L('Son ay', 'To') +
-      '</span><input class="inp" type="month" id="lbTo" value="' +
-      last +
-      '" min="' +
-      first +
-      '" max="' +
-      last +
-      '"></label></div><div class="mlpreview" id="lbInfo"></div><div class="row formfoot">' +
-      mb('exit', 'Vazgeç|Cancel') +
-      mb('lbOk', 'Onayla|Confirm', 'primary') +
-      '</div></div>',
-    root => {
-      const info = () => {
-        const a = $('#lbFrom', root).value,
-          b = $('#lbTo', root).value;
-        if (!a || !b || a > b) return ($('#lbInfo', root).textContent = L('Ayları kontrol et.', 'Check the months.'));
-        const list = due(a, b),
-          all = monthsBetween(a, b).length;
-        $('#lbInfo', root).innerHTML =
-          ms('Kaydedilecek kira|Rents to record', String(list.length)) +
-          ms('Toplam|Total', fmtMoney(Money.sum(list, x => x.r.amount), p.currency)) +
-          (all - list.length > 0 ? ms('Atlanacak ay (kayıtlı ya da vadesi gelmemiş)|Skipped months (recorded or not due)', String(all - list.length)) : '');
-      };
-      $('#lbFrom', root).onchange = $('#lbTo', root).onchange = info;
-      info();
-      mc('exit', closeModal);
-      mc('lbOk', async () => {
-        const a = $('#lbFrom', root).value,
-          b = $('#lbTo', root).value;
-        if (!a || !b || a > b) throw Error(L('Ayları kontrol et.', 'Check the months.'));
-        const list = due(a, b);
-        if (!list.length) throw Error(L('Bu aralıkta onaylanacak kira yok.', 'No rents to confirm in this range.'));
-        const recs = [];
-        let noRate = 0;
-        for (const x of list) {
-          const r = await Rates.get(p.currency, x.dueDate);
-          if (!r) noRate++;
-          recs.push({
-            id: uid(),
-            type: 'in',
-            propertyId: p.id,
-            currency: p.currency,
-            date: x.dueDate,
-            category: x.r.category,
-            desc: x.r.desc,
-            amount: x.r.amount,
-            rate: r ? r.rate : null,
-            rateSource: r ? r.source : '',
-            rateDate: r ? r.rateDate : '',
-            recurringId: x.r.id,
-            recurPeriod: x.key,
-            createdBy: who(),
-            confirmedBy: who(),
-            updatedAt: Date.now(),
-          });
-        }
-        await DB.insertAll('tx', recs);
-        await loadAll();
-        Sync.schedule();
-        closeModal();
-        toast(L(`${recs.length} kira kaydedildi`, `${recs.length} rents recorded`) + (noRate ? L(` · ${noRate} kaydın kuru eksik`, ` · ${noRate} missing rates`) : ''), 4000);
-        render();
-      });
-    },
-  );
-}
-function leaseForm(p, old) {
-  const d = leaseData(p),
-    c = old || {
-      id: uid(),
-      tenantId: '',
-      from: todayISO(),
-      to: '',
-      day: 1,
-      rents: [],
-      track: todayISO(),
-      auto: true,
-    };
-  const candidate = D.recurring.filter(
-    r =>
-      !r.leaseId && r.propertyId === p.id && r.type === 'in' && r.category === 'Kira' && r.active !== false,
-  );
-  const tenantChoices = Object.fromEntries([
-    ['', L('Yeni kiracı', 'New tenant')],
-    ...d.tenants.map(t => [t.id, t.name]),
-  ]);
-  const rents = old?.rents?.length ? old.rents : [{ date: c.from, amount: '' }];
-  const signTZ = validTZ(c.signedTZ) ? c.signedTZ : propTZ(p),
-    signAt = c.signedAt ? new Date(c.signedAt) : old ? null : new Date(),
-    signed = { tz: signTZ, date: signAt ? zoneDate(signTZ, signAt) : '', time: signAt ? zoneTime(signTZ, signAt) : '' };
-  openModal(
-    '<h3>' +
-      L(old ? 'Sözleşmeyi düzenle' : 'Yeni sözleşme', old ? 'Edit lease' : 'New lease') +
-      '</h3><div class="mlform">' +
-      field('tenantId', 'Kiracı|Tenant', c.tenantId, tenantChoices) +
-      field('tenantName', 'Yeni kiracı adı|New tenant name', '', 'text') +
-      '<div id="tnExtra"></div><button class="btn small" id="tnAdd" type="button">+ ' + L('Kiracı ekle', 'Add tenant') + '</button>' +
-      '<div class="fields2">' +
-      field('signedDate', 'İmza tarihi · isteğe bağlı|Signed on · optional', signed.date, 'date') +
-      '<label class="fld"><span>' + L('İmza saati', 'Signed at') + '</span><input id="ml_signedTime" class="inp" type="time" value="' + esc(signed.time) + '"></label></div>' +
-      '<label class="fld"><span>' + L('İmza saatinin dilimi', 'Time zone of signing time') + '</span><select class="sel" id="ml_signedTZ">' + tzOptions(signed.tz) + '</select></label>' +
-      '<div class="fields2">' +
-      field('from', 'Başlangıç|Start', c.from, 'date') +
-      field('to', 'Bitiş · isteğe bağlı|End · optional', c.to, 'date') +
-      field('day', 'Ödeme günü · isteğe bağlı|Due day · optional', old ? c.day : '', 'int') +
-      field('trackRent', 'Otomatik takip başlangıcı · isteğe bağlı|Track rent from · optional', old ? c.track || c.from : '', 'date') +
-      '</div>' +
-      '<h4>' +
-      L('Kira geçmişi', 'Rent history') +
-      '</h4><div id="rentFields"></div><button class="btn block" id="addRent">+ ' +
-      L('Kira değişikliği', 'Rent change') +
-      '</button>' +
-      '<label class="mlcheck"><input id="leaseAuto" type="checkbox" ' +
-      (c.auto ? 'checked' : '') +
-      '> ' +
-      L('Otomatik kira geliri ve hatırlatma', 'Automatic rent & reminders') +
-      '</label>' +
-      (!old && candidate.length
-        ? field(
-            'adopt',
-            'Mevcut kira tekrarını bağla|Link existing rent recurrence',
-            '',
-            Object.fromEntries([
-              ['', L('Seçilmedi', 'Not selected')],
-              ...candidate.map(r => [r.id, r.desc + ' · ' + fmtMoney(r.amount, p.currency)]),
-            ]),
-          )
-        : '') +
-      (old
-        ? '<div class="fields2">' +
-          field('ended', 'Fiili bitiş / fesih tarihi|Actual end date', c.ended || '', 'date') +
-          field('reason', 'Bitiş durumu|End status', c.reason || 'terminated', {
-            terminated: 'Feshedildi|Terminated',
-            renewed: 'Yenilendi|Renewed',
-            ended: 'Sona erdi|Ended',
-          }) +
-          '</div>' +
-          field('endNote', 'Bitiş nedeni / not|End reason / note', c.endNote || '', 'text')
-        : '') +
-      '<p class="small muted">' +
-      L(
-        'Vade günleri yalnız sözleşme süresinde oluşur. Kısmi ayları elle kaydedin. Aynı ayda elle girilmiş kira varsa otomatik ikinci kayıt oluşmaz; o ayı elle kontrol edin. Geçmiş onaylı tahsilatlar değişmez.',
-        'Due dates must fall within the lease. Record partial months manually. Existing manual rent in a month suppresses a second automatic record; reconcile that month manually. Confirmed receipts remain unchanged.',
-      ) +
-      '</p>' +
-      (!old
-        ? '<h4>' +
-          L('Belgeler · isteğe bağlı', 'Documents · optional') +
-          '</h4><div class="fields2">' +
-          field('leaseDocType', 'Belge türü|Document type', 'contract', TENANT_DOC_TYPES) +
-          '<label class="fld"><span>' +
-          L('Dosyalar', 'Files') +
-          '</span><input id="leaseDocs" class="inp" type="file" multiple accept="image/*,application/pdf,.heic"></label></div>'
-        : '') +
-      '<div class="row formfoot">' +
-      mb('exit', 'Vazgeç|Cancel') +
-      mb('ok', 'Kaydet|Save', 'primary') +
-      '</div></div>',
-    root => {
-      const container = $('#rentFields');
-      const append = (r = { date: '', amount: '' }) => {
-        const box = document.createElement('div');
-        box.className = 'fields2 rent-field';
-        box.innerHTML =
-          '<label class="fld"><span>' +
-          L('Geçerlilik tarihi', 'Effective date') +
-          '</span><input type="date" class="inp rent-date" value="' +
-          esc(r.date) +
-          '"></label><label class="fld"><span>' +
-          L('Aylık kira', 'Monthly rent') +
-          '</span><div class="row rent-amount"><input class="inp rent-value" type="text" inputmode="decimal" autocomplete="off" value="' +
-          esc(r.amount) +
-          '"><button class="btn small" type="button" aria-label="' +
-          L('Kaldır', 'Remove') +
-          '">×</button></div></label>';
-        container.append(box);
-        $('button', box).onclick = () => {
-          box.remove();
-          $('#modalBody').dataset.dirty = '1';
-        };
-      };
-      rents.forEach(append);
-      $('#addRent').onclick = () => append();
-      // İlk kira satırı: başlangıç tarihini ve bağlanan kira tekrarının tutarını kendiliğinden alır
-      const firstRow = () => $('.rent-field', root);
-      let lastFrom = c.from;
-      ml('from').addEventListener('change', () => {
-        const f = firstRow();
-        if (f && (!$('.rent-date', f).value || $('.rent-date', f).value === lastFrom)) $('.rent-date', f).value = mv('from');
-        lastFrom = mv('from');
-      });
-      if (ml('adopt'))
-        ml('adopt').addEventListener('change', () => {
-          const r = candidate.find(x => x.id === mv('adopt'));
-          if (!r) return;
-          if (!firstRow()) append();
-          const f = firstRow();
-          if (!$('.rent-value', f).value) $('.rent-value', f).value = r.amount;
-          if (!$('.rent-date', f).value) $('.rent-date', f).value = mv('from');
-          if (!mv('day') && r.day) ml('day').value = r.day;
-        });
-      const show = () => {
-        const nw = !mv('tenantId');
-        ml('tenantName').closest('label').hidden = !nw;
-        $('#tnExtra').hidden = !nw;
-        $('#tnAdd').hidden = !nw;
-      };
-      $('#tnAdd').onclick = () => {
-        const lab = document.createElement('label');
-        lab.className = 'fld';
-        lab.innerHTML =
-          '<span>' + L(`${$$('.tn-extra').length + 2}. kiracı adı`, `Tenant ${$$('.tn-extra').length + 2} name`) + '</span><div class="row"><input class="inp tn-extra" type="text" autocomplete="off"><button class="btn small" type="button" aria-label="' + L('Kaldır', 'Remove') + '">×</button></div>';
-        $('#tnExtra').append(lab);
-        $('button', lab).onclick = () => lab.remove();
-        $('input', lab).focus();
-      };
-      ml('tenantId').onchange = show;
-      show();
-      mc('exit', requestCloseModal);
-      mc('ok', async () => {
-        const fresh = propById(p.id),
-          ds = leaseData(fresh),
-          id = mv('tenantId') || uid(),
-          name = mv('tenantName').trim(),
-          from = mv('from'),
-          to = mv('to'),
-          ended = ml('ended') ? mv('ended') : '',
-          auto = $('#leaseAuto').checked;
-        const fail = (tr, en) => {
-          throw Error(L(tr, en));
-        };
-        const signedFields = () => {
-          const sd = mv('signedDate'),
-            st = $('#ml_signedTime').value,
-            tz = $('#ml_signedTZ').value;
-          if (!sd) return { signedAt: '', signedTZ: '' };
-          if (!Mortgage.valid(sd)) fail('İmza tarihini kontrol edin.', 'Check the signing date.');
-          return { signedAt: zonedToDate(sd, st || '12:00', tz).toISOString(), signedTZ: tz, signedTimeKnown: !!st };
-        };
-        if (!mv('tenantId') && !name) fail('Kiracı adını yazın.', 'Enter the tenant name.');
-        if (!Mortgage.valid(from)) fail('Başlangıç tarihini seçin.', 'Pick the start date.');
-        if (to && (!Mortgage.valid(to) || to < from)) fail('Bitiş tarihi başlangıçtan önce olamaz.', 'End date cannot be before the start.');
-        // Yıl kayması gibi hataları yakala: bir aydan kısa sözleşme için sor (kaydı engellemez)
-        if (to && Mortgage.valid(to) && addDays(from, 28) > to) {
-          const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
-          if (!confirm(L(`Sözleşme sadece ${days} gün sürüyor (${fmtDate(from)} – ${fmtDate(to)}). Doğru mu? Bitiş yılını kontrol et.`, `The lease lasts only ${days} days (${fmtDate(from)} – ${fmtDate(to)}). Correct? Check the end year.`)))
-            return;
-        }
-        if (ended && (!Mortgage.valid(ended) || ended < from))
-          fail('Fiili bitiş tarihi başlangıçtan önce olamaz.', 'Actual end cannot be before the start.');
-        const dayRaw = String(mv('day') ?? '').trim(),
-          day = dayRaw ? Number(dayRaw) : Number(from.slice(8, 10));
-        if (!Number.isInteger(day) || day < 1 || day > 31) fail('Ödeme günü 1 ile 31 arasında olmalı.', 'Due day must be 1–31.');
-        const track = mv('trackRent') || from;
-        if (!Mortgage.valid(track) || track < from)
-          fail('Otomatik takip başlangıcı sözleşme başlangıcından önce olamaz.', 'Tracking cannot start before the lease.');
-        let rents = $$('.rent-field', root)
-          .map(b => ({ date: $('.rent-date', b).value || '', amount: parseAmount($('.rent-value', b).value) }))
-          .filter(r => r.amount !== null)
-          .sort((a, b) => a.date.localeCompare(b.date));
-        if (!rents.length && ml('adopt') && mv('adopt')) {
-          const r = candidate.find(x => x.id === mv('adopt'));
-          if (r?.amount > 0) rents = [{ date: from, amount: r.amount }];
-        }
-        for (const r of rents) if (!r.date) r.date = from;
-        rents.sort((a, b) => a.date.localeCompare(b.date));
-        for (const r of rents) {
-          if (!Mortgage.valid(r.date)) fail('Kira satırlarındaki tarihleri kontrol edin.', 'Check the rent row dates.');
-          if (!(r.amount > 0) || !Number.isFinite(r.amount)) fail('Kira tutarı sıfırdan büyük olmalı.', 'Rent must be greater than zero.');
-          if (r.date < from) fail(`İlk kira tarihi ${fmtDate(from)} öncesi olamaz.`, `Rent cannot start before ${fmtDate(from)}.`);
-          if (r.date > (ended || to || '9999-12-31')) fail('Kira tarihi sözleşme bitişinden sonra olamaz.', 'Rent date is after the lease end.');
-        }
-        if (new Set(rents.map(r => r.date)).size !== rents.length) fail('Aynı tarihte iki kira satırı var.', 'Two rent rows share a date.');
-        // Yenilenen sözleşme: aynı mülkte hemen önceki sözleşmenin kira takibine devam et (ayrı takip açma)
-        const previous = !old
-          ? [...ds.leases]
-              .filter(x => x.id !== c.id && x.recId && x.from < from)
-              .sort((a, b) => b.from.localeCompare(a.from))[0]
-          : null;
-        const recId =
-          c.recId ||
-          (ml('adopt') && mv('adopt')) ||
-          (previous && leaseEnd(previous) >= addDays(from, -1) ? previous.recId : '') ||
-          'lease-' + c.id;
-        const next = {
-          ...c,
-          tenantId: id,
-          from,
-          to,
-          day,
-          track,
-          ended,
-          reason: ml('reason') ? mv('reason') : '',
-          endNote: ml('endNote') ? mv('endNote').trim() : '',
-          rents,
-          recId,
-          auto,
-          ...signedFields(),
-        };
-        // Önceden başlamış ve hâlâ açık sözleşme yeni sözleşmeden bir gün önce kapanır
-        let closing = [];
-        const overlaps = ds.leases.filter(x => x.id !== c.id && x.from <= leaseEnd(next) && leaseEnd(x) >= from);
-        if (overlaps.length) {
-          const closable = overlaps.every(x => x.from < from);
-          if (!closable)
-            throw Error(
-              L(
-                'Bu tarihlerde başlayan başka bir sözleşme var. Tarihleri kontrol edin.',
-                'Another lease starts within these dates. Check the dates.',
-              ),
-            );
-          const names = overlaps.map(x => ds.tenants.find(t => t.id === x.tenantId)?.name || '—').join(', ');
-          if (
-            !confirm(
-              L(
-                `Önceki sözleşme (${names}) ${fmtDate(addDays(from, -1))} tarihinde kapatılsın mı?`,
-                `Close the previous lease (${names}) on ${fmtDate(addDays(from, -1))}?`,
-              ),
-            )
-          )
-            return;
-          closing = overlaps.map(x => ({ ...x, ended: addDays(from, -1), reason: x.reason || 'ended' }));
-        }
-        if (
-          auto &&
-          candidate.some(
-            r =>
-              r.id !== recId &&
-              (!r.end || r.end >= track.slice(0, 7)) &&
-              (!r.start || r.start <= leaseEnd(next).slice(0, 7)),
-          )
-        )
-          throw Error(
-            L(
-              'Aktif kira tekrarı mevcut. Yeni sözleşmeye bağlayın veya önce devre dışı bırakın.',
-              'Existing active rent recurrence. Link it or deactivate it first.',
-            ),
-          );
-        if (
-          old &&
-          fresh.taxLocks?.some(x => x.start <= leaseEnd(c) && x.end >= c.from) &&
-          JSON.stringify(next) !== JSON.stringify(c)
-        )
-          throw Error(
-            L(
-              'Sözleşme kilitli bir vergi dönemine denk geliyor. Önce kilidi açın.',
-              'Lease overlaps a locked tax period. Unlock it first.',
-            ),
-          );
-        const extra = $$('.tn-extra').map(x => x.value.trim().replace(/\s+/g, ' ')).filter(Boolean),
-          people = [{ id, name, fields: [] }, ...extra.map(n => ({ id: uid(), name: n, fields: [] }))];
-        const tenants = mv('tenantId')
-          ? ds.tenants
-          : [...ds.tenants, { id, name: joinTenantNames(people), fields: [], deposits: [], ...(extra.length ? { people } : {}) }];
-        const leases = [
-            ...ds.leases.filter(x => x.id !== c.id).map(x => closing.find(y => y.id === x.id) || x),
-            next,
-          ],
-          changes = [];
-        for (const t of D.tx.filter(t => t.pending && t.recurringId === recId && t.recurPeriod)) {
-          const occurrence = recurrenceAt(
-            { leaseId: c.id, lease: next, day: next.day, active: next.auto },
-            t.recurPeriod,
-          );
-          if (!occurrence) changes.push({ ...t, deleted: true, updatedAt: Date.now() });
-          else if (t.amount !== occurrence.r.amount || t.date !== occurrence.date)
-            changes.push({
-              ...t,
-              amount: occurrence.r.amount,
-              date: occurrence.date,
-              rate: null,
-              rateSource: '',
-              rateDate: '',
-              updatedAt: Date.now(),
-            });
-        }
-        if (
-          changes.length &&
-          !confirm(
-            L(
-              changes.length + ' bekleyen kira kaydı güncellenecek veya durdurulacak. Devam?',
-              changes.length + ' pending rent records will change or stop. Continue?',
-            ),
-          )
-        )
-          return;
-        await propertyCommit({ ...fresh, tenants, leases }, changes);
-        const files = [...($('#leaseDocs', root)?.files || [])];
-        if (files.length) {
-          const tenant = tenants.find(x => x.id === id),
-            type = mv('leaseDocType') || 'contract';
-          let added = 0;
-          for (const file of files)
-            try {
-              await addTenantDocument(propById(p.id), tenant, file, type, from);
-              added++;
-            } catch (err) {
-              toast(file.name + ': ' + err.message, 5000);
-            }
-          if (added) toast(L(`${added} belge kaydedildi`, `${added} documents saved`));
-        }
-        closeModal();
-        render();
-      });
-    },
-  );
+/** Sözleşmenin son vade ayı (YYYY-MM) */
+function leaseLastPeriod(c) {
+  const end = leaseEnd(c),
+    k = end.slice(0, 7),
+    due = k + '-' + pad(Math.min(c.day || 1, lastDay(+k.slice(0, 4), +k.slice(5, 7))));
+  return due <= end ? k : addMonthsISO(k + '-01', -1).slice(0, 7);
 }
 async function propertyCommit(p, records = []) {
   await guardEntries(records);
@@ -1916,37 +1274,6 @@ function ownershipForm(properties) {
     },
   );
 }
-// Notice counts are actionable, independent of the chosen report year.
-function actionNotices(today = todayISO()) {
-  const out = [],
-    seen = new Set();
-  function push(p, date, id, label) {
-    if (!p || p.archived || date > today || seen.has(id)) return;
-    seen.add(id);
-    out.push({ p, date, id, label });
-  }
-  for (const t of D.tx) {
-    if (!t.pending || t.possibleDuplicate || t.date > today) continue;
-    const p = propById(t.propertyId);
-    let date = t.type === 'in' ? addDays(t.date, 3) : t.date;
-    if (t.loanId) {
-      const l = loanBy(t.loanId);
-      if (!l?.notify || l.closed) continue;
-      date = addDays(t.date, l.delay || 0);
-    }
-    push(p, date, t.id, t.desc);
-  }
-  // Current and past due recurring entries, bounded by their actual tracking dates and 12 months.
-  for (let i = 0; i < 12; i++) {
-    const k = Mortgage.month(today.slice(0, 7) + '-01', -i, 1).slice(0, 7);
-    for (const x of plannedForMonth(k)) {
-      if (x.r.type === 'in' && !isRental(x.p)) continue;
-      const date = x.r.type === 'in' ? addDays(x.dueDate, 3) : x.dueDate;
-      push(x.p, date, x.r.id + ':' + k, x.r.desc);
-    }
-  }
-  return out;
-}
 function noticeBadge(n) {
   return n
     ? '<span class="notice-dot" aria-label="' +
@@ -1960,7 +1287,7 @@ function leaseReminders(today, end) {
   const result = [];
   for (const p of D.props.filter(isRental)) {
     for (const c of leaseData(p).leases) {
-      if (!c.to || c.ended || !Mortgage.valid(c.to)) continue;
+      if (!c.to || c.ended || !Mortgage.valid(c.to) || nextLease(p, c)) continue;
       for (const n of [30, 7, 0]) {
         const d = addDays(c.to, -n);
         if (d >= today && d <= end)
@@ -1975,61 +1302,6 @@ function leaseReminders(today, end) {
   return result;
 }
 
-// Property-level document list (tenant documents remain in the tenant archive).
-function propertyDocsView(p, date) {
-  const docs = D.docs
-    .filter(d => d.propertyId === p.id && !d.tenantId)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  openModal(
-    '<div class="spread"><h3>' +
-      esc(p.name) +
-      ' · ' +
-      L('Belgeler', 'Documents') +
-      '</h3><button id="pdClose" class="link">' +
-      L('Kapat', 'Close') +
-      '</button></div><button class="btn primary block" id="pdAdd">' +
-      L('Belge ekle', 'Add document') +
-      '</button><div class="history-list">' +
-      docs
-        .map(
-          d =>
-            '<div class="history-row"><strong>' +
-            esc(d.filename) +
-            '</strong><div class="spread"><small>' +
-            fmtDate(d.date) +
-            '</small><div class="row"><button class="btn small" data-pdopen="' +
-            esc(d.id) +
-            '">' +
-            L('Aç', 'Open') +
-            '</button><button class="btn small" data-pdmenu="' +
-            esc(d.id) +
-            '">⋯</button></div></div></div>',
-        )
-        .join('') +
-      '</div>',
-    () => {
-      $('#pdClose').onclick = closeModal;
-      $('#pdAdd').onclick = () => propertyDocumentForm(date || todayISO(), p.id);
-      $$('[data-pdmenu]').forEach(
-        b => (b.onclick = () => docMenu(D.docs.find(d => d.id === b.dataset.pdmenu))),
-      );
-      $$('[data-pdopen]').forEach(
-        b =>
-          (b.onclick = async () => {
-            try {
-              const d = await DB.get('docs', b.dataset.pdopen);
-              await deliver(
-                d.blob || new Blob([await downloadCloudDocument(d, d.size)], { type: d.mime }),
-                d.filename,
-              );
-            } catch (e) {
-              toast(e.message);
-            }
-          }),
-      );
-    },
-  );
-}
 /** Ay ekle; ayın günü yoksa ayın son günü (31 Ocak + 1 ay = 28/29 Şubat). */
 function addMonthsISO(iso, n) {
   const [y, m, d] = iso.split('-').map(Number),
@@ -2447,7 +1719,7 @@ function validatePropertyHistory(p, bad) {
     finite = x => typeof x === 'number' && Number.isFinite(x) && x >= 0,
     txt = x => typeof x === 'string' && x.length < 10000,
     arr = (x, n) => Array.isArray(x) && x.length <= n;
-  if (p.taxShare != null && (!finite(p.taxShare) || p.taxShare > 100)) bad();
+  if (p.taxShare != null && (!finite(p.taxShare) || p.taxShare > 100)) bad(L('sahiplik payı', 'tax share'));
   if (p.acq !== undefined && p.acq !== null) {
     const q = p.acq;
     if (
@@ -2462,7 +1734,7 @@ function validatePropertyHistory(p, bad) {
       (q.loan != null && !finite(q.loan)) ||
       (q.date && !Mortgage.valid(q.date))
     )
-      bad();
+      bad(L('alış bilgileri', 'purchase details'));
   }
   if (
     p.valuations !== undefined &&
@@ -2475,7 +1747,7 @@ function validatePropertyHistory(p, bad) {
           (v.rates && (!finite(v.rates.TRY) || !finite(v.rates.USD) || !v.rates.TRY || !v.rates.USD)),
       ))
   )
-    bad();
+    bad(L('değerleme', 'valuation'));
   if (
     p.ownership !== undefined &&
     (!arr(p.ownership, 2000) ||
@@ -2489,7 +1761,7 @@ function validatePropertyHistory(p, bad) {
       ) ||
       new Set(p.ownership.map(x => x.date)).size !== p.ownership.length)
   )
-    bad();
+    bad(L('sahiplik', 'ownership'));
   if (
     p.tenants !== undefined &&
     (!arr(p.tenants, 2000) ||
@@ -2519,8 +1791,8 @@ function validatePropertyHistory(p, bad) {
       ) ||
       new Set(p.tenants.map(t => t.id)).size !== p.tenants.length)
   )
-    bad();
-  if (p.tz !== undefined && p.tz !== '' && !validTZ(p.tz)) bad();
+    bad(L('kiracı / depozito', 'tenant / deposit'));
+  if (p.tz !== undefined && p.tz !== '' && !validTZ(p.tz)) bad(L('saat dilimi', 'time zone'));
   if (
     p.notes !== undefined &&
     (!arr(p.notes, 5000) ||
@@ -2537,12 +1809,9 @@ function validatePropertyHistory(p, bad) {
       ) ||
       new Set(p.notes.map(n => n.id)).size !== p.notes.length)
   )
-    bad();
+    bad(L('notlar', 'notes'));
   if (p.leases !== undefined) {
-    if (
-      !arr(p.leases, 2000) ||
-      p.leases.some(
-        c =>
+    const badLease = c =>
           !c ||
           !validId(c.id) ||
           !validId(c.tenantId) ||
@@ -2559,14 +1828,13 @@ function validatePropertyHistory(p, bad) {
           c.track < c.from ||
           !validId(c.recId) ||
           !arr(c.rents, 2000) ||
-          c.rents.some(x => !x || !Mortgage.valid(x.date) || !finite(x.amount)),
-      )
-    )
-      bad();
-    if (
-      new Set(p.leases.map(c => c.id)).size !== p.leases.length ||
-      new Set(p.leases.map(c => c.recId)).size !== p.leases.length
-    )
-      bad();
+          c.rents.some(x => !x || !Mortgage.valid(x.date) || !finite(x.amount));
+    const leaseAt = list => {
+      const c = arr(list, 2000) ? list.find(badLease) : null;
+      return L('sözleşme', 'lease') + (c && Mortgage.valid(c.from) ? ' ' + fmtDate(c.from) : '');
+    };
+    if (!arr(p.leases, 2000) || p.leases.some(badLease)) bad(leaseAt(p.leases));
+    // Yenilenen sözleşmeler eski sürümde aynı kira takibini (recId) paylaşıyordu; bu geçerlidir
+    if (new Set(p.leases.map(c => c.id)).size !== p.leases.length) bad(L('sözleşme', 'lease'));
   }
 }

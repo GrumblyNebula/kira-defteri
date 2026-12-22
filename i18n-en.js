@@ -210,7 +210,6 @@ I18N.add({
   'Tekrarlayan ekle': 'Add recurring item',
   'Ayın kaçı': 'Day of month',
   'Başlangıç ayı': 'Start month',
-  'Son ay (kredi bitişi vb., opsiyonel)': 'Last month (loan end etc., optional)',
   'Silinsin mi? (Geçmiş kayıtlar kalır)': 'Delete? (Past records stay)',
   'Tutar değişirse (ör. kira artışı) buradan güncelle; geçmiş kayıtlar değişmez.':
     'If the amount changes (e.g. a rent increase) update it here; past records do not change.',

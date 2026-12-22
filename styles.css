@@ -1416,12 +1416,13 @@ h3 {
   z-index: 5;
   margin: -4px -14px 10px;
   padding: 8px 14px 10px;
-  background: linear-gradient(var(--bg) 70%, transparent);
+  background: var(--bg);
+  box-shadow: 0 6px 8px -8px rgba(0, 0, 0, 0.35);
   display: grid;
   gap: 6px;
 }
 [data-surface='glass'] .prop-head {
-  background: linear-gradient(color-mix(in srgb, var(--bg) 92%, transparent) 70%, transparent);
+  background: var(--bg);
 }
 .back-btn {
   justify-self: start;
@@ -3215,4 +3216,351 @@ textarea.inp {
     grid-column: 3;
     grid-row: 2;
   }
+}
+
+/* ---------- v0.4.0 ---------- */
+.prop-head,
+[data-surface='glass'] .prop-head {
+  position: static;
+  background: none;
+  box-shadow: none;
+}
+#view:focus {
+  outline: none;
+}
+.spread > .tag {
+  flex: none;
+  white-space: nowrap;
+}
+.subhead {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+input[type='time'].inp {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+input[type='time']::-webkit-date-and-time-value {
+  text-align: left;
+}
+.lease-page {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lease-page > *,
+.lease-page > .fields2 + .fields2,
+.lease-page > .fld,
+.lease-page > .formgroup {
+  margin: 0;
+}
+.row.nowrap {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.row.nowrap .inp {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.span-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 14px;
+}
+.span-note .small {
+  flex-basis: 100%;
+}
+.lease-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.lease-actions .btn {
+  padding-inline: 4px;
+  white-space: normal;
+  line-height: 1.15;
+}
+.lease-card > .btn.block {
+  margin-top: 8px;
+}
+.dn-add {
+  margin: 4px 0 10px;
+}
+.past-opts {
+  display: grid;
+  gap: 6px;
+}
+.past-opts .past-opt {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.past-opt.on {
+  border-color: var(--brand-2);
+}
+.past-list {
+  max-height: 260px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.past-list label,
+.act-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.past-list label .num,
+.act-list label .num {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.past-list .taken {
+  opacity: 0.55;
+}
+.choice-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.step-row {
+  margin-bottom: 8px;
+}
+.rec-active {
+  align-self: end;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.filebox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+label.fld > .filebox {
+  display: flex;
+  flex: none;
+  margin: 0;
+  line-height: 1.2;
+  color: inherit;
+}
+.filebox .fb-btn {
+  flex: 0 0 auto;
+  background: var(--brand);
+  color: var(--on-brand);
+  border-radius: 7px;
+  padding: 7px 11px;
+  font-size: 14px;
+}
+.filebox .fb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--muted);
+}
+.filebox.has .fb-name {
+  color: inherit;
+}
+.filebox input[type='file'].inp {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.occ-card {
+  margin-top: 8px;
+  padding: 10px 14px;
+}
+.occ-row {
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  min-height: 28px;
+  cursor: pointer;
+  list-style: none;
+}
+div.occ-row {
+  grid-template-columns: 1fr auto;
+  cursor: default;
+}
+.occ-row::-webkit-details-marker {
+  display: none;
+}
+.occ-row .n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.occ-row .d {
+  min-width: 82px;
+  text-align: right;
+}
+.occ-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.occ-bar i {
+  display: block;
+  height: 100%;
+  background: var(--in);
+  border-radius: 3px;
+}
+.occ-miss {
+  margin: 6px 0 0;
+}
+.occ-body {
+  padding: 2px 0 8px;
+}
+.nowrap-num {
+  white-space: nowrap;
+}
+.year-stats .card {
+  padding: 10px;
+  min-width: 0;
+}
+.year-stats .val {
+  font-size: clamp(14px, 4.1vw, 20px);
+  white-space: nowrap;
+}
+.year-stats .small {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.year-stats.two {
+  grid-template-columns: 1fr 1fr;
+}
+.year-stats + .card,
+.year-stats ~ .card {
+  margin-top: 10px;
+}
+.year-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.year-table th {
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.year-table th.num,
+.year-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.year-table td {
+  padding: 8px 0 8px 4px;
+  border-top: 1px solid var(--line);
+}
+.year-table td:first-child,
+.year-table th:first-child {
+  padding-left: 0;
+  white-space: nowrap;
+}
+.cat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.act-group {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+}
+.act-group:last-child {
+  border-bottom: 0;
+}
+.act-group summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.act-group summary::-webkit-details-marker {
+  display: none;
+}
+.act-group summary > span:last-child {
+  white-space: nowrap;
+}
+.act-list {
+  max-height: 260px;
+  overflow: auto;
+}
+.act-group .lease-actions {
+  margin-bottom: 8px;
+}
+.tenant-card,
+.lease-card {
+  margin-bottom: 10px;
+}
+.tenant-person {
+  padding: 4px 0;
+}
+#fDateWarn:not(:empty) {
+  margin-top: 6px;
+}
+
+.cat-row .occ-bar i {
+  background: var(--out);
+}
+.inv-nums .spread > :last-child {
+  white-space: nowrap;
+}
+.occ-body .spread > :first-child,
+.year-stats ~ .card .spread > :first-child {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.occ-body .spread {
+  gap: 8px;
+}
+.lease-card .mlstat > span {
+  flex: 0 0 auto;
+}
+.lease-card .mlstat > strong {
+  min-width: 0;
+  text-align: right;
+}
+.quick-dates {
+  margin: 6px 0 10px;
 }

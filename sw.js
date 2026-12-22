@@ -1,6 +1,6 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.3.3';
+const CACHE = 'kira-defteri-v0.4.0';
 const FILES = [
   './',
   'index.html',
@@ -20,6 +20,8 @@ const FILES = [
   'invest.js',
   'notes.js',
   'calendar.js',
+  'leases.js',
+  'year-view.js',
   'xlsx.js',
   'export.js',
   'pcloud.js',
