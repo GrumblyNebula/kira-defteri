@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.41.0';
+const APP_VERSION = '0.42.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -595,7 +595,7 @@ function txIndex() {
 }
 /** Bu ayın kaydı zaten var mı? Kirada: o evde o aya ait kira (elle girilmiş bile olsa) varsa ikinci kira çıkmaz;
  *  yalnız aynı ayda biten/başlayan başka sözleşmenin kendi kirası sayılmaz. */
-const occTaken = (r, k) => occTx(r, k).length > 0;
+const occTaken = (r, k) => occTx(r, k).length > 0 || !!(r.leaseId && r.lease && rentMark(propById(r.propertyId), r.lease, k));
 function occTx(r, k) {
   const x = txIndex(),
     own = x.rec.get(r.id + '|' + k);
@@ -678,7 +678,7 @@ async function saveOccurrences(items, { date } = {}) {
 function duplicateTx() {
   const out = [];
   for (const list of txIndex().rec.values()) {
-    const live = list.filter(t => !t.pending && !t.sharedId && !t.loanId);
+    const live = list.filter(t => !t.pending && !t.sharedId && !t.loanId && !t.part);
     if (live.length < 2) continue;
     const same = live.filter(t => t.amount === live[0].amount && t.type === live[0].type);
     if (same.length < 2) continue;
@@ -1699,7 +1699,7 @@ function viewProperty() {
         return `<tr class="planned">
       <td><label class="tick"><input type="checkbox" data-tick="${esc(x.r.id)}" aria-label="${type === 'in' ? 'Yattı' : 'Ödendi'}">
         <span><span class="pdesc">${x.r.leaseId ? rentLabel(x.key) : esc(x.r.desc)}</span> <span class="tag ${state === 'gecikti' ? 'warn' : ''}">${state}</span>
-        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button></span></span></label></td>
+        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button>${x.r.leaseId && x.dueDate <= todayISO(p) ? ` <button class="link" data-rentst="${esc(x.r.leaseId)}|${x.key}">${L('Kısmen / yatmadı', 'Partly / not paid')}</button>` : ''}</span></span></label></td>
       <td class="num">${fmtMoney(x.r.amount, p.currency)}<div class="small muted">${est ? '≈ ' + fmtMoney(x.r.amount * est, 'AUD') : ''}</div></td></tr>`;
       })
       .join('');
@@ -1767,6 +1767,14 @@ function viewProperty() {
   bindDuplicateAlert();
   $('#backRoot').onclick = closeProperty;
   bindDepositMonth(p);
+  $$('[data-rentst]').forEach(
+    b =>
+      (b.onclick = e => {
+        e.preventDefault();
+        const [id, key] = b.dataset.rentst.split('|');
+        rentForm(p, leasesOf(p).find(c => c.id === id), key);
+      }),
+  );
   $$('[data-calplan]').forEach(
     b =>
       (b.onclick = e => {
@@ -2094,6 +2102,7 @@ function txForm(init, opts = {}) {
     <div class="ratebox" id="fAmtCalc"></div>
     <label class="checks confirm-box"><label><input type="checkbox" id="fConfirmed" ${confirmedInit ? 'checked' : ''}> <span id="fConfLbl">Yattı (onaylandı)</span></label></label>
     <div class="ratebox" id="fConfInfo"></div>
+    ${isEdit && rentRule && !t.pending ? `<button type="button" class="btn small" id="fRentState">${L('Kısmen yattı / yatmadı…', 'Partly paid / not paid…')}</button>` : ''}
     <details class="more" id="fMore"><summary>Ayrıntılar · <span id="fRateSum"></span></summary>
       <label class="fld"><span id="fRateLbl">Kur →AUD</span><input class="inp" id="fRate" inputmode="decimal" value="${t.rate ?? ''}"></label>
       <div class="ratebox" id="fRateInfo">${t.rateSource ? 'Kaynak: ' + esc(t.rateSource) : ''}</div>
@@ -2431,6 +2440,7 @@ function txForm(init, opts = {}) {
           if (e.target.checked) shareUpd();
         });
       $('#fClose', el).onclick = closeModal;
+      if ($('#fRentState', el)) $('#fRentState', el).onclick = () => rentForm(propById(rentRule.propertyId), rentRule.lease, t.recurPeriod);
       loadRate(false);
 
       $('#fSave', el).onclick = async () => {
@@ -5328,6 +5338,7 @@ async function init() {
   window.addEventListener('popstate', e => {
     Nav.pops++;
     const st = e.state;
+    if (closeTimelineFull()) return Nav.push();
     if (!$('#modal').classList.contains('hidden')) {
       modalStepBack();
       Nav.push();

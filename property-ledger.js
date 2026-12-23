@@ -833,8 +833,13 @@ function recAmount(r, k) {
    Peşin değilse dönem bitince yatar: aynı ödemeler Mayıs kirasıdır. */
 const addMonthKey = (k, n) => addMonthsISO(k + '-01', n).slice(0, 7);
 const monthDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
-/** Ayın 28'i ve sonrasında başlayan dönem, neredeyse tamamı sonraki aya düştüğü için o ayın adını alır */
-const leaseFirstKey = c => (+c.from.slice(8, 10) >= 28 ? addMonthKey(c.from.slice(0, 7), 1) : c.from.slice(0, 7));
+/** Dönem ayın 28'i ve sonrasında başlıyorsa ya da kirası ertesi ayın başında yatıyorsa (25'inde girip 1'inde ödeyen) ertesi ayın adını alır */
+const leaseKeyOffset = c => {
+  const sd = +c.from.slice(8, 10),
+    day = c.day || 1;
+  return sd >= 28 || (day < sd && (sd - day + 31) % 31 > 7) ? 1 : 0;
+};
+const leaseFirstKey = c => addMonthKey(c.from.slice(0, 7), leaseKeyOffset(c));
 function rentDue(c, i) {
   const sd = +c.from.slice(8, 10),
     day = c.day || 1,
@@ -1357,6 +1362,7 @@ function leaseReminders(today, end) {
       }
     }
   }
+  for (const d of rentDebts()) if (d.due >= today && d.due <= end) result.push({ id: 'rentdebt:' + d.c.id + ':' + d.k, tarih: d.due, metin: d.p.name + ' · ' + rentLabel(d.k) + ' · ' + L('kalan borç', 'balance owed') });
   return result;
 }
 
@@ -1959,6 +1965,7 @@ function validatePropertyHistory(p, bad) {
       new Set(p.notes.map(n => n.id)).size !== p.notes.length)
   )
     bad(L('notlar', 'notes'));
+  if (p.gaps !== undefined && (!arr(p.gaps, 1000) || p.gaps.some(g => !g || !Mortgage.valid(g.from) || !txt(g.note)))) bad(L('boş gün notu', 'vacancy note'));
   if (p.leases !== undefined) {
     const badLease = c =>
           !c ||
@@ -1978,6 +1985,16 @@ function validatePropertyHistory(p, bad) {
           !validId(c.recId) ||
           !arr(c.rents, 2000) ||
           c.rents.some(x => !x || !Mortgage.valid(x.date) || !finite(x.amount)) ||
+          (c.marks !== undefined &&
+            (!arr(c.marks, 2000) ||
+              c.marks.some(
+                m =>
+                  !m ||
+                  !Mortgage.valid(m.key + '-01') ||
+                  !finite(m.got || 0) ||
+                  !arr(m.splits, 20) ||
+                  m.splits.some(x => !x || typeof x.why !== 'string' || !finite(x.amount) || (x.date && !Mortgage.valid(x.date))),
+              ))) ||
           (c.notes !== undefined && (!arr(c.notes, 1000) || c.notes.some(n => !n || !validId(n.id) || !Mortgage.valid(n.date) || !txt(n.text))));
     const leaseAt = list => {
       const c = arr(list, 2000) ? list.find(badLease) : null;

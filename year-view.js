@@ -197,6 +197,7 @@ function actionNotices(today = todayISO()) {
       push(p, r.type === 'in' ? addDays(o.date, 3) : o.date, r.id + ':' + k, r.desc, r.leaseId ? 'rent' : r.id, { x: { r: o.r, p, key: k, dueDate: o.date }, due: o.date });
     }
   }
+  for (const d of rentDebts()) push(d.p, d.due, 'debt:' + d.c.id + ':' + d.k, L(`${rentLabel(d.k)} · kalan borç`, `${rentLabel(d.k)} · still owed`), 'debt:' + d.c.id + d.k, { debt: d, due: d.due });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 /** Aynı kalemin ayları tek satırda: "Ev · HOA · 12 ay gecikmiş" */
@@ -206,13 +207,13 @@ function noticeGroupsHTML(list) {
   return [...groups.values()]
     .map((g, i) => {
       const a = g[0],
-        income = (a.x?.r.type || a.t?.type) === 'in',
-        amount = n => n.x?.r.amount ?? n.t?.amount ?? 0;
+        income = !!a.debt || (a.x?.r.type || a.t?.type) === 'in',
+        amount = n => n.debt?.amount ?? n.x?.r.amount ?? n.t?.amount ?? 0;
       return `<details class="act-group" data-gi="${i}"><summary><span><b>${esc(a.p.name)}</b> · ${esc(a.label)}</span><span class="small late">${g.length > 1 ? L(`${g.length} ay gecikmiş`, `${g.length} months overdue`) : fmtDate(a.due)}</span></summary>
       <div class="act-list">${g
         .map((n, j) => `<label><input type="checkbox" checked data-act="${i}|${j}" ${n.loan ? 'disabled' : ''}><span>${fmtDate(n.due)}</span><span class="num">${fmtMoney(amount(n), a.p.currency)}</span></label>`)
         .join('')}</div>
-      <div class="lease-actions"><button class="btn small" data-acthome="${esc(a.p.id)}">${L('Eve git', 'Open home')}</button>${a.loan ? `<button class="btn small primary" data-actloan="${esc(a.loan.id)}">${L('Taksitleri onayla', 'Confirm instalments')}</button>` : `<button class="btn small primary" data-actok="${i}">${income ? L('İşaretliler yattı', 'Mark received') : L('İşaretliler ödendi', 'Mark paid')}</button>`}</div></details>`;
+      <div class="lease-actions"><button class="btn small" data-acthome="${esc(a.p.id)}">${L('Eve git', 'Open home')}</button>${a.x?.r.leaseId || a.debt ? `<button class="btn small" data-actrent="${i}">${L('Kısmen / yatmadı', 'Partly / not paid')}</button>` : ''}${a.loan ? `<button class="btn small primary" data-actloan="${esc(a.loan.id)}">${L('Taksitleri onayla', 'Confirm instalments')}</button>` : `<button class="btn small primary" data-actok="${i}">${income ? L('İşaretliler yattı', 'Mark received') : L('İşaretliler ödendi', 'Mark paid')}</button>`}</div></details>`;
     })
     .join('');
 }
@@ -222,6 +223,14 @@ function bindNoticeGroups(list) {
   const arr = [...groups.values()];
   $$('[data-acthome]').forEach(b => (b.onclick = () => openProperty(b.dataset.acthome)));
   $$('[data-actloan]').forEach(b => (b.onclick = () => ((l => l && loanBulk(propById(l.propertyId), l))(loanBy(b.dataset.actloan)))));
+  $$('[data-actrent]').forEach(
+    b =>
+      (b.onclick = () => {
+        const g = arr[+b.dataset.actrent],
+          n = g.find((_, j) => $(`[data-act="${b.dataset.actrent}|${j}"]`)?.checked) || g[0];
+        n.debt ? rentForm(n.p, n.debt.c, n.debt.k) : rentForm(n.p, n.x.r.lease, n.x.key);
+      }),
+  );
   $$('[data-actok]').forEach(
     b =>
       (b.onclick = async () => {
@@ -231,6 +240,7 @@ function bindNoticeGroups(list) {
         b.textContent = L('Kaydediliyor…', 'Saving…');
         try {
           for (const n of g) if (n.t) await confirmTx(n.t, { silent: true });
+          for (const n of g) if (n.debt) await rentPayDebt(n.p, n.debt.c, n.debt.k, n.debt.amount, todayISO(n.p));
           const z = await saveOccurrences(g.filter(n => n.x).map(n => n.x));
           toast(L(`${g.length} kayıt onaylandı`, `${g.length} entries confirmed`) + (z.noRate ? L(` · ${z.noRate} kur arka planda tamamlanacak`, ` · ${z.noRate} rates pending`) : ''), 4000);
         } catch (e) {

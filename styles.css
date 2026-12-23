@@ -3785,3 +3785,246 @@ input[type='time']::-webkit-date-and-time-value {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+/* ---------- v0.42.0: kira durumu ---------- */
+.seg.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.seg.three button {
+  padding: 10px 4px;
+  font-size: 14px;
+}
+.lease-seg {
+  margin: 12px 0 0;
+}
+.half {
+  color: var(--warn);
+}
+.rent-debt {
+  display: block;
+  margin: 8px 0 12px;
+}
+.rs-split {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+}
+.rs-split .rs-amt[readonly] {
+  color: var(--muted);
+}
+#rsRest h4 {
+  margin: 12px 0 8px;
+}
+#rsOpenTx {
+  margin-top: 10px;
+}
+#endBox .checks {
+  margin: 0;
+}
+#endFields {
+  margin-top: 10px;
+}
+[hidden] {
+  display: none !important;
+}
+/* ---------- Zaman çizelgesi ---------- */
+.tl-card {
+  margin-top: 10px;
+  padding: 12px;
+}
+.tl-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.tl-tools .grow {
+  flex: 1;
+}
+.tl-tools .btn {
+  min-width: 40px;
+  white-space: nowrap;
+}
+.tl-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  margin: 0 -12px;
+}
+.tl-scroll svg,
+.tl-fbody svg {
+  display: block;
+  max-width: none;
+}
+#view .tl-scroll svg * {
+  min-width: 0;
+}
+.tl-year {
+  stroke: var(--muted);
+  stroke-opacity: 0.45;
+}
+.tl-month {
+  stroke: var(--line);
+}
+.tl-ylab {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+.tl-mlab {
+  font-size: 10.5px;
+  fill: var(--muted);
+}
+.tl-gap {
+  fill: var(--muted);
+  fill-opacity: 0.2;
+}
+.tl-glab {
+  font-size: 11.5px;
+  fill: var(--muted);
+  font-weight: 600;
+}
+.tl-over {
+  fill: var(--warn);
+  fill-opacity: 0.55;
+}
+.tl-bar rect {
+  fill: color-mix(in srgb, var(--tc) 20%, var(--card));
+  stroke: var(--tc);
+  stroke-width: 1;
+}
+.tl-bar.sel rect {
+  stroke-width: 3;
+}
+.tl-c0 {
+  --tc: #1f7a8c;
+}
+.tl-c1 {
+  --tc: #7a56c2;
+}
+.tl-c2 {
+  --tc: #c2612d;
+}
+.tl-c3 {
+  --tc: #2f6fd0;
+}
+.tl-c4 {
+  --tc: #b0417a;
+}
+.tl-c5 {
+  --tc: #6b7f2a;
+}
+.tl-name {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+.tl-rent {
+  font-size: 12px;
+  fill: var(--ink);
+}
+.tl-dot.tl-paid {
+  fill: var(--in);
+}
+.tl-dot.tl-partial {
+  fill: #e0a100;
+}
+.tl-dot.tl-none {
+  fill: var(--card);
+  stroke: #e0a100;
+  stroke-width: 2;
+}
+.tl-dot.tl-late,
+.tl-dot.tl-debt {
+  fill: var(--out);
+}
+.tl-dot.tl-wait {
+  fill: var(--card);
+  stroke: var(--muted);
+}
+.tl-ev text {
+  font-size: 11px;
+  fill: var(--muted);
+}
+.tl-ev-end text {
+  fill: var(--out);
+}
+.tl-ev-up text {
+  fill: var(--in);
+}
+.tl-now {
+  stroke: var(--out);
+  stroke-width: 1.5;
+}
+.tl-nowlab {
+  font-size: 11px;
+  fill: var(--out);
+}
+.tl-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+.tl-info {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.tl-info p {
+  margin: 4px 0;
+}
+.tl-info .row {
+  gap: 6px;
+  margin-top: 6px;
+}
+.tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.tl-legend svg {
+  margin-right: 4px;
+}
+#tlFullView {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--card);
+  overflow: hidden;
+}
+.tl-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.tl-stage.turn {
+  transform-origin: 0 0;
+  transform: rotate(90deg) translateY(-100%);
+  padding: 8px max(20px, env(safe-area-inset-bottom)) 8px max(20px, env(safe-area-inset-top));
+}
+.tl-fhead {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.tl-fhead .back-btn {
+  justify-self: start;
+  min-height: 40px;
+}
+.tl-fbody {
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+.tl-stage .tl-info {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+body.tl-open {
+  overflow: hidden;
+}
