@@ -154,7 +154,7 @@ function noteForm(p0, old = null, { choose = false } = {}) {
     </div>`,
     el => {
       $('#nNo', el).onclick = closeModal;
-      $('#nCal', el) && ($('#nCal', el).onclick = () => calendarDialog(noteEvent(p0, old)));
+      $('#nCal', el) && ($('#nCal', el).onclick = () => withBack(() => noteForm(p0, old), () => calendarDialog(noteEvent(p0, old))));
       $('#nRem', el).onchange = e => ($('#nRemBox', el).hidden = !e.target.checked);
       $$('[data-ndopen]', el).forEach(
         b =>

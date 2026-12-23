@@ -191,7 +191,7 @@ function actionNotices(today = todayISO()) {
     if (r.active === false) continue;
     const p = propById(r.propertyId);
     if (!p || p.archived || (r.type === 'in' && !isRental(p))) continue;
-    for (const k of monthKeys(r.start || first, [r.end || '9999-12', today.slice(0, 7)].sort()[0])) {
+    for (const k of monthKeys(r.start || first, [r.end || '9999-12', r.leaseId ? addMonthKey(today.slice(0, 7), 1) : today.slice(0, 7)].sort()[0])) {
       const o = recurrenceAt(r, k);
       if (!o || occTaken(r, k)) continue;
       push(p, r.type === 'in' ? addDays(o.date, 3) : o.date, r.id + ':' + k, r.desc, r.leaseId ? 'rent' : r.id, { x: { r: o.r, p, key: k, dueDate: o.date }, due: o.date });

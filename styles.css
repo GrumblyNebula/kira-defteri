@@ -3608,3 +3608,180 @@ input[type='time']::-webkit-date-and-time-value {
   flex: 0 0 auto;
   width: auto;
 }
+
+/* ---------- v0.41.0: standart pencere ---------- */
+.modal .sheet.framed {
+  padding-top: 0;
+  padding-bottom: calc(18px + var(--safe-b));
+}
+.modal .sheet.framed:has(> .m-foot) {
+  padding-bottom: 0;
+}
+.m-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr) minmax(64px, auto);
+  align-items: center;
+  gap: 8px;
+  margin: 0 -16px 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+.m-head .m-back {
+  justify-self: start;
+  white-space: nowrap;
+  min-height: 40px;
+}
+.m-head h3 {
+  margin: 0;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.m-head > :nth-child(3) {
+  justify-self: end;
+}
+.modal .sheet > .row.m-foot,
+.m-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 14px -16px 0;
+  padding: 10px 16px calc(10px + var(--safe-b));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+.m-foot > .btn.danger:not(:last-child) {
+  order: -1;
+  margin-right: auto;
+}
+.modal.kb .sheet {
+  max-height: 100%;
+}
+.modal.kb .m-foot {
+  padding-bottom: 10px;
+}
+@media (min-width: 900px) {
+  .m-head,
+  .modal .sheet > .row.m-foot {
+    margin-left: -24px;
+    margin-right: -24px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}
+/* Tam sayfa sözleşme formu da aynı düzende */
+#view:has(#leasePage) .subhead {
+  position: sticky;
+  top: calc(var(--header-height, 56px) + var(--safe-t, 0px));
+  z-index: 6;
+  margin: 0 -14px 8px;
+  padding: 6px 14px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.lease-page .checks:has(#ml_prepaid) {
+  margin: 6px 0 0;
+  padding: 0;
+  min-height: 0;
+}
+#prepaidEx {
+  margin: 2px 0 10px;
+}
+.lease-page > .formfoot {
+  position: sticky;
+  bottom: max(calc(78px + var(--safe-b)), var(--kb, 0px));
+  z-index: 6;
+  margin: 14px -4px 0;
+  padding: 10px 4px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+.lease-page > .formfoot > .btn.danger {
+  margin-right: auto;
+}
+@media (min-width: 900px) {
+  .lease-page > .formfoot {
+    bottom: 0;
+  }
+}
+.pre {
+  white-space: pre-line;
+}
+.rent-list {
+  margin: 0 0 4px;
+}
+.rent-list summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.rent-list summary::-webkit-details-marker {
+  display: none;
+}
+.rent-list summary span {
+  color: var(--muted);
+}
+.rent-list summary span::after {
+  content: ' ▾';
+}
+.rent-list[open] summary span::after {
+  content: ' ▴';
+}
+.rent-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+.rent-row .num {
+  white-space: nowrap;
+  text-align: right;
+}
+.lease-notes {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.lease-notes p {
+  margin: 2px 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.lease-note-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

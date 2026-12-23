@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.41.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -595,19 +595,34 @@ function txIndex() {
 }
 /** Bu ayın kaydı zaten var mı? Kirada: o evde o aya ait kira (elle girilmiş bile olsa) varsa ikinci kira çıkmaz;
  *  yalnız aynı ayda biten/başlayan başka sözleşmenin kendi kirası sayılmaz. */
-function occTaken(r, k) {
-  const x = txIndex();
-  if (x.rec.has(r.id + '|' + k)) return true;
-  if (!r.leaseId) return false;
-  return (x.rent.get(r.propertyId + '|' + k) || []).some(t => {
-    if (!t.recurringId) return true;
-    const o = D.recurring.find(y => y.id === t.recurringId && y.leaseId && y.leaseId !== r.leaseId);
-    return !(o && recurrenceAt(o, k));
-  });
+const occTaken = (r, k) => occTx(r, k).length > 0;
+function occTx(r, k) {
+  const x = txIndex(),
+    own = x.rec.get(r.id + '|' + k);
+  if (own) return own;
+  if (!r.leaseId) return [];
+  return [-1, 0, 1].flatMap(n =>
+    (x.rent.get(r.propertyId + '|' + addMonthKey(k, n)) || []).filter(t => {
+      // Elle girilmiş kira: yattığı güne göre hangi ayın kirasıysa o ay
+      if (!t.recurringId) return (t.recurPeriod || rentKeyOfDate(r.lease, t.date)) === k;
+      if (n) return false;
+      const o = D.recurring.find(y => y.id === t.recurringId && y.leaseId && y.leaseId !== r.leaseId);
+      return !(o && recurrenceAt(o, k));
+    }),
+  );
 }
 /** Vadesi gelmiş kalemlerin toplu/tekil kaydı buradan geçer. Kimlik "kalem + ay"dan üretilir:
  *  iki kez basılsa ya da iki cihazdan girilse bile tek kayıt oluşur. */
 const recTxId = (rid, k) => ('rt_' + rid + '_' + k).slice(0, 128);
+/** Kira ayı sonradan kaymış bir kayıt bu kimliği tutuyorsa üstüne yazma, sıradaki boş kimliği ver */
+function freeRecTxId(rid, k) {
+  for (const z of ['', '_b', '_c', '_d']) {
+    const id = ('rt_' + rid + '_' + k).slice(0, 126) + z,
+      x = D.tx.find(t => t.id === id);
+    if (!x || (x.recurringId === rid && x.recurPeriod === k)) return id;
+  }
+  return uid();
+}
 const occSaving = new Set();
 async function saveOccurrences(items, { date } = {}) {
   const fresh = items.filter(x => !occTaken(x.r, x.key) && !occSaving.has(x.r.id + '|' + x.key)),
@@ -625,7 +640,7 @@ async function saveOccurrences(items, { date } = {}) {
       .map(({ x, d }) => {
         const r = rates.get(x.p.currency + d);
         return {
-          id: recTxId(x.r.id, x.key),
+          id: freeRecTxId(x.r.id, x.key),
           type: x.r.type,
           propertyId: x.p.id,
           currency: x.p.currency,
@@ -701,10 +716,13 @@ function plannedForMonth(k, propId) {
     if (r.active === false || (propId && r.propertyId !== propId)) continue;
     const p = propById(r.propertyId);
     if (!p) continue;
-    const occ = recurrenceAt(r, k);
-    if (!occ || p.archived || (r.leaseId && !isRental(p))) continue;
-    if (occTaken(r, k)) continue;
-    out.push({ r: occ.r, p, key: k, dueDate: occ.date });
+    if (p.archived || (r.leaseId && !isRental(p))) continue;
+    // Kirada para, ait olduğu aydan önceki ya da sonraki ayda yatabilir: burada yatacağı aya bakılır
+    for (const key of r.leaseId ? [addMonthKey(k, -1), k, addMonthKey(k, 1)] : [k]) {
+      const occ = recurrenceAt(r, key);
+      if (!occ || (r.leaseId && occ.date.slice(0, 7) !== k) || occTaken(r, key)) continue;
+      out.push({ r: occ.r, p, key, dueDate: occ.date });
+    }
   }
   return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.r.desc.localeCompare(b.r.desc, 'tr'));
 }
@@ -832,18 +850,100 @@ function toast(msg, ms = 2600) {
   clearTimeout(t._h);
   t._h = setTimeout(() => t.classList.add('hidden'), ms);
 }
+/* ---------- Standart pencere ----------
+   Üstte sabit: ‹ Geri + başlık. Ortada kayan içerik. Altta sabit: Sil solda, Kaydet sağda.
+   Pencereler yalnız başlık (h3), kapatma düğmesi (Kapat/Vazgeç) ve düğme satırını yazar; yerleşim burada yapılır. */
+let modalBack = null,
+  pendingBack = null;
+/** Pencereden açılan pencerede Geri, öncekine dönsün */
+const withBack = (reopen, open) => {
+  pendingBack = reopen;
+  try {
+    return open();
+  } finally {
+    pendingBack = null;
+  }
+};
+const isQuestion = body => !!$('#cNo', body);
+function frameModal(body) {
+  body.classList.toggle('framed', !isQuestion(body));
+  if (isQuestion(body)) return;
+  const h = $('h3', body),
+    buttons = $$('button', body),
+    foot =
+      $$('.formfoot', body).at(-1) ||
+      (z => (z?.matches('.row') && $('.btn.primary, .btn.danger', z) ? z : null))(body.lastElementChild) ||
+      null,
+    back = buttons.find(b => /^(Kapat|Vazgeç|Geri|Close|Cancel|Back)$/.test(b.textContent.trim())) || document.createElement('button'),
+    head = document.createElement('div');
+  if (!back.isConnected) back.onclick = () => requestCloseModal();
+  head.className = 'm-head';
+  back.type = 'button';
+  back.className = 'back-btn m-back';
+  back.textContent = '‹ ' + L('Geri', 'Back');
+  const wrap = h?.parentElement?.matches('.spread') ? h.parentElement : null,
+    side = wrap ? [...wrap.children].filter(x => x !== h && x !== back) : [];
+  head.append(back);
+  if (h) head.append(h);
+  head.append(...side);
+  wrap?.remove();
+  body.prepend(head);
+  // Kaydedilmemiş değişiklik varsa önce sorar; başka pencereden açıldıysa oraya döner
+  back.addEventListener(
+    'click',
+    e => {
+      if (body.dataset.dirty === '1' && !window.confirm(L('Kaydedilmemiş değişiklikler silinsin mi?', 'Discard unsaved changes?'))) return e.stopImmediatePropagation();
+      body.dataset.dirty = '';
+      if (!modalBack) return;
+      e.stopImmediatePropagation();
+      const f = modalBack;
+      closeModal();
+      f();
+    },
+    true,
+  );
+  if (!foot) return;
+  foot.classList.add('m-foot');
+  foot.removeAttribute('style');
+  $$(':scope > span:empty', foot).forEach(x => x.remove());
+  if ($('button', foot)) body.append(foot);
+  else foot.remove();
+}
+/** Geri tuşu / kenardan kaydırma: pencere açıkken yalnız pencere kapanır */
+function modalStepBack() {
+  const body = $('#modalBody');
+  ($('#cNo', body) || $('.m-back', body))?.click();
+}
+/** Klavye açıkken pencere ve alt çubuk klavyenin üstünde kalsın */
+function fitKeyboard() {
+  const v = window.visualViewport,
+    m = $('#modal');
+  if (!v || !m) return;
+  const kb = v.scale > 1.05 ? 0 : Math.max(0, Math.round(window.innerHeight - v.height - v.offsetTop)),
+    on = v.scale <= 1.05 && window.innerHeight - v.height > 80;
+  m.classList.toggle('kb', on);
+  m.style.top = on ? v.offsetTop + 'px' : '';
+  m.style.height = on ? v.height + 'px' : '';
+  m.style.bottom = on ? 'auto' : '';
+  document.documentElement.style.setProperty('--kb', (on ? kb : 0) + 'px');
+}
+window.visualViewport?.addEventListener('resize', fitKeyboard);
+window.visualViewport?.addEventListener('scroll', fitKeyboard);
 function openModal(html, onMount) {
   const m = $('#modal');
   $('#modalBody').innerHTML = html;
+  modalBack = pendingBack;
+  pendingBack = null;
+  frameModal($('#modalBody'));
   m.classList.remove('hidden');
   document.body.classList.add('modal-active');
   $('#modalBody').scrollTop = 0;
   $('#modalBody').dataset.dirty = '';
   $('#modalBody').oninput = e => {
-    if (e.target.closest('.mlform')) $('#modalBody').dataset.dirty = '1';
+    if (e.target.closest('.mlform') || $('.m-foot', m)) $('#modalBody').dataset.dirty = '1';
   };
   $('#modalBody').onchange = e => {
-    if (e.target.closest('.mlform')) $('#modalBody').dataset.dirty = '1';
+    if (e.target.closest('.mlform') || $('.m-foot', m)) $('#modalBody').dataset.dirty = '1';
   };
   m.onclick = e => {
     if (e.target === m && !$('#cNo', m)) requestCloseModal();
@@ -856,6 +956,7 @@ function closeModal() {
       if (drawnRev !== dataRev && $('#modal').classList.contains('hidden')) render();
     }, 60);
   $('#modal').classList.add('hidden');
+  modalBack = null;
   document.body.classList.remove('modal-active');
   $('#modalBody').innerHTML = '';
   $('#modalBody').dataset.dirty = '';
@@ -1302,7 +1403,7 @@ function drillDown(kind, entries, scopeName, proj) {
         r =>
           (r.onclick = () => {
             const t = D.tx.find(x => x.id === r.dataset.ddtx);
-            if (t) txForm(t);
+            if (t) withBack(() => drillDown(kind, entries, scopeName, proj), () => txForm(t));
           }),
       );
     },
@@ -1380,7 +1481,7 @@ function payDue(d) {
       recurringId: d.r.id,
       recurPeriod: d.key,
     },
-    { title: `${d.r.type === 'in' ? 'Yattı' : 'Ödendi'} · ${d.key}` },
+    { title: `${d.r.type === 'in' ? 'Yattı' : 'Ödendi'} · ${d.r.leaseId ? rentLabel(d.key) : d.key}` },
   );
 }
 
@@ -1597,7 +1698,7 @@ function viewProperty() {
         const state = k > curKey ? 'planlı' : x.dueDate < todayISO(p) ? 'gecikti' : 'bekleyen';
         return `<tr class="planned">
       <td><label class="tick"><input type="checkbox" data-tick="${esc(x.r.id)}" aria-label="${type === 'in' ? 'Yattı' : 'Ödendi'}">
-        <span><span class="pdesc">${esc(x.r.desc)}</span> <span class="tag ${state === 'gecikti' ? 'warn' : ''}">${state}</span>
+        <span><span class="pdesc">${x.r.leaseId ? rentLabel(x.key) : esc(x.r.desc)}</span> <span class="tag ${state === 'gecikti' ? 'warn' : ''}">${state}</span>
         <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button></span></span></label></td>
       <td class="num">${fmtMoney(x.r.amount, p.currency)}<div class="small muted">${est ? '≈ ' + fmtMoney(x.r.amount * est, 'AUD') : ''}</div></td></tr>`;
       })
@@ -1607,12 +1708,12 @@ function viewProperty() {
       ? `
         <tr class="planned pending-row">
           <td><label class="tick"><input type="checkbox" data-tickx="${esc(t.id)}" aria-label="${t.type === 'in' ? 'Yattı' : 'Ödendi'}" ${t.date > todayISO(p) ? '' : ''}>
-            <span><span class="pdesc clickable" data-tx="${t.id}">${esc(t.desc)}</span> <span class="tag ${t.date < todayISO(p) ? 'warn' : ''}">${t.date < todayISO(p) ? 'gecikti' : 'bekleyen'}</span>
+            <span><span class="pdesc clickable" data-tx="${t.id}">${rentMonthOf(t) ? rentLabel(rentMonthOf(t)) : esc(t.desc)}</span> <span class="tag ${t.date < todayISO(p) ? 'warn' : ''}">${t.date < todayISO(p) ? 'gecikti' : 'bekleyen'}</span>
             <span class="small muted" style="display:block">${fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''} <button class="link cal-mini" data-caltx="${esc(t.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button></span></span></label></td>
           <td class="num clickable" data-tx="${t.id}">${fmtMoney(t.amount, p.currency)}<div class="small muted">${t.rate ? '≈ ' + fmtMoney(t.amount * t.rate, 'AUD') : 'kur yok'}</div></td></tr>`
       : `
         <tr class="clickable" data-tx="${t.id}">
-          <td><div>${esc(t.desc)}${t.ek ? `<span class="tag">${esc(t.ek)}</span>` : ''}${t.sharedId ? '<span class="tag">ortak</span>' : ''}</div>
+          <td><div>${rentMonthOf(t) ? rentLabel(rentMonthOf(t)) + (['Kira', 'Rent'].includes(t.desc) ? '' : ' · ' + esc(t.desc)) : esc(t.desc)}${t.ek ? `<span class="tag">${esc(t.ek)}</span>` : ''}${t.sharedId ? '<span class="tag">ortak</span>' : ''}</div>
           <div class="small muted">${t.monthOnly ? esc(t.date.slice(0, 7)) + ' · gün belirsiz' : fmtDate(t.date)} · ${esc(t.category || '')}${t.createdBy ? ' · ' + esc(t.createdBy) : ''}${t.previousDesc ? ' · ' + L('eski', 'was') + ': ' + esc(t.previousDesc) : ''}</div></td>
           <td class="num">${t.amount === null ? '<span class="tag warn">tutar yok</span>' : fmtMoney(t.amount, p.currency)}
           <div class="small muted">${t.rate ? (t.rateEst ? '≈ ' : '') + fmtMoney(t.amount * t.rate, 'AUD') : 'kur yok'}</div></td></tr>`;
@@ -1633,7 +1734,7 @@ function viewProperty() {
   $('#view').innerHTML = `
     <div class="prop-head"><button class="back-btn" id="backRoot" aria-label="Geri">‹ <span>Kayıtlar</span></button>
       <div class="ph-title"><span class="home-symbol" aria-hidden="true">${HomeIcons.svg(p.icon)}</span><h2>${esc(p.name)}</h2>${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div>${propClockHTML(p)}</div>
-    <div class="property-nav">${isRental(p) ? `<button id="lease" class="btn">${L('Sözleşmeler', 'Leases')}</button><button id="tenants" class="btn">${L('Kiracı bilgileri', 'Tenants')}</button>` : ''}<button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button><button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="openAmort" class="btn">${L('Amortisman', 'Payback')}</button><button id="openNotes" class="btn">${L('Belgeler ve Notlar', 'Documents & Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
+    <div class="property-nav">${isRental(p) ? `<button id="lease" class="btn">${L('Sözleşmeler', 'Leases')}</button><button id="tenants" class="btn">${L('Kiracı bilgileri', 'Tenants')}</button>` : ''}<button id="openRecurring" class="btn">${L('Tekrarlayan', 'Recurring')}</button><button id="mortgage" class="btn">Mortgage</button><button id="finance" class="btn">${L('Değer', 'Value')}</button><button id="openAmort" class="btn">${L('Amortisman', 'Payback')}</button><button id="propertyEdit" class="btn">${L('Mülk bilgileri', 'Property details')}</button><button id="openNotes" class="btn">${L('Belgeler ve Notlar', 'Documents & Notes')}${liveNotes(p).length ? ` <span class="count">${liveNotes(p).length}</span>` : ''}</button><button id="propAddEntry" class="btn primary">+ ${L('Kayıt', 'Entry')}</button></div>
     ${duplicateAlertHTML()}
     <div class="chips" id="monthChips"><button class="chip ${yearMode ? 'active' : ''}" data-m="-1">${L('Özet', 'Summary')}</button>${months.map((m, i) => `<button class="chip ${i === S.monthIdx ? 'active' : ''}" data-m="${i}">${m.name.slice(0, 3)} ${String(m.y).slice(2)}</button>`).join('')}</div>
     <div class="record-heading"><h3 class="month-title">${yearMode ? `${esc(periodLabel(S.period))} ${L('özeti', 'summary')}` : `${esc(mo.name)} ${mo.y}`}</h3>
@@ -1960,11 +2061,17 @@ function txForm(init, opts = {}) {
     if (t.recurringId && t.recurPeriod) {
       const r = D.recurring.find(x => x.id === t.recurringId);
       const [y, m] = t.recurPeriod.split('-').map(Number);
+      if (r?.leaseId) return rentPeriod(r.lease, t.recurPeriod)?.due || null;
       if (r) return `${t.recurPeriod}-${pad(Math.min(r.day || 1, lastDay(y, m)))}`;
     }
     return t.pending ? init.date : null;
   };
   const dueDate = dueOf();
+  // Kontrat kirasında ait olduğu ay seçilebilir: kendi ayı + henüz yatmamış aylar
+  const rentRule = t.recurringId && t.recurPeriod ? D.recurring.find(x => x.id === t.recurringId && x.leaseId && x.lease?.from) : null,
+    rentMonths = rentRule
+      ? [...new Set([t.recurPeriod, ...leaseOccurrences(propById(rentRule.propertyId), rentRule.lease).filter(x => !x.taken && x.dueDate <= addDays(today0, 62)).map(x => x.key)])].sort()
+      : [];
   const confirmedInit = isEdit ? !t.pending : (t.date || today0) <= today0;
   openModal(
     `
@@ -1980,6 +2087,7 @@ function txForm(init, opts = {}) {
       <div class="fld"><label for="fDate">Tarih (paranın yattığı/çıktığı gün)</label><input class="inp" type="date" id="fDate" value="${t.date}"></div>
       <label class="fld"><span>Kategori</span><select class="sel" id="fCat"></select></label>
     </div><div class="quick-dates"><button type="button" class="chip" data-qd="today">Bugün</button><button type="button" class="chip" data-qd="yday">Dün</button>${dueDate ? `<button type="button" class="chip" data-qd="due">Vade günü</button>` : ''}</div><div class="small late" id="fDateWarn"></div>
+    ${rentMonths.length ? `<label class="fld"><span>${L('Hangi ayın kirası', 'Rent for which month')}</span><select class="sel" id="fRentMonth">${rentMonths.map(k => `<option value="${k}" ${k === t.recurPeriod ? 'selected' : ''}>${monthLabel(k)}</option>`).join('')}</select></label>` : ''}
     <label class="fld"><span>Açıklama</span><input class="inp" id="fDesc" list="descList" value="${esc(t.desc)}" placeholder="Örn. Kira, HOA Fee, Musluk Tamiri" autocomplete="off">
       <datalist id="descList"></datalist></label>
     <label class="fld"><span id="fAmtLbl">Meblağ</span><input class="inp" id="fAmt" inputmode="decimal" value="${t.amount ?? ''}" placeholder="0,00 · 1250+340 yazabilirsin"></label>
@@ -2100,7 +2208,7 @@ function txForm(init, opts = {}) {
         $('#fDateWarn', el).textContent =
           bought && d && d < bought
             ? '⚠️ ' + L(`Bu tarih evin alış tarihinden (${fmtDate(bought)}) önce.`, `This date is before the purchase date (${fmtDate(bought)}).`)
-            : k && k < todayISO().slice(0, 7) && d === todayISO(curProp())
+            : !rentMonths.length && k && k < todayISO().slice(0, 7) && d === todayISO(curProp())
               ? '⚠️ ' + L(`Bu kayıt ${monthLabel(k)} dönemine ait ama tarihi bugün. "Vade günü"ne almak ister misin?`, `This entry belongs to ${monthLabel(k)} but is dated today.`)
               : '';
       };
@@ -2368,7 +2476,7 @@ function txForm(init, opts = {}) {
           rateSource: rateIn === null ? '' : rateManual ? 'Elle' : rateSource || 'Elle',
           rateDate: rateIn === null || rateEst ? '' : rateDate || date,
           recurringId: t.recurringId || null,
-          recurPeriod: t.recurPeriod || null,
+          recurPeriod: $('#fRentMonth', el)?.value || t.recurPeriod || null,
         };
         if (!isEdit) base.createdBy = who();
         else base.editedBy = who();
@@ -2432,7 +2540,7 @@ function txForm(init, opts = {}) {
             render();
             return toast(L('Bu ayın kaydı zaten var; ikinci kez yazılmadı.', 'This month is already recorded.'), 4000);
           }
-          rec.id = recTxId(rec.recurringId, rec.recurPeriod);
+          rec.id = freeRecTxId(rec.recurringId, rec.recurPeriod);
         }
         await save('tx', rec);
         if (file) {
@@ -4102,7 +4210,7 @@ function propForm(init = {}) {
           render();
         };
       if (isEdit)
-        $('#pDel', el).onclick = () => propertyDeleteDialog(p);
+        $('#pDel', el).onclick = () => withBack(() => propForm(p), () => propertyDeleteDialog(p));
     },
   );
 }
@@ -4256,7 +4364,7 @@ function computeReminders(today = todayISO(), days = 60) {
   out.push(...Loans.reminders(today, end), ...leaseReminders(today, end));
   const months = [];
   let [y, m] = addDays(today, -40).split('-').map(Number);
-  while (ymKey(y, m) <= end.slice(0, 7)) {
+  while (ymKey(y, m) <= addMonthKey(end.slice(0, 7), 1)) {
     months.push([y, m]);
     m++;
     if (m > 12) {
@@ -4429,7 +4537,7 @@ function reminderForm(init = {}) {
     <div class="row" style="justify-content:space-between">${isEdit ? '<button class="btn danger" id="mDel">Sil</button>' : '<span></span>'}${isEdit ? `<button class="btn" id="mCal">📅 ${L('Takvime ekle', 'Add to calendar')}</button>` : ''}<button class="btn primary" id="mSave">Kaydet</button></div>`,
     el => {
       $('#mClose', el).onclick = closeModal;
-      $('#mCal', el) && ($('#mCal', el).onclick = () => calendarDialog(reminderEvent(D.reminders.find(r => r.id === init.id) || init)));
+      $('#mCal', el) && ($('#mCal', el).onclick = () => withBack(() => reminderForm(init), () => calendarDialog(reminderEvent(D.reminders.find(r => r.id === init.id) || init))));
       $('#mSave', el).onclick = async () => {
         const title = $('#mTitle', el).value.trim().replace(/\s+/g, ' ');
         const date = $('#mDate', el).value;
@@ -5178,7 +5286,9 @@ async function init() {
   } catch {}
   await loadAll();
   const migrated = await migrateData();
-  setTimeout(() => docsRelocationPrompt(), 1500);
+  // Açık bir pencerenin ya da yarım formun yerine geçmesin: boşalana kadar bekler
+  const askRelocate = () => (!$('#modal').classList.contains('hidden') || S.view === 'leaseform' ? setTimeout(askRelocate, 4000) : docsRelocationPrompt());
+  setTimeout(askRelocate, 1500);
   FX.schedule(4000);
   if (migrated) setTimeout(() => toast(`${migrated} mülk yeni ülke kodlarına (US/TR/AU) taşındı`, 4000), 600);
   if (D.invalid?.length)
@@ -5219,10 +5329,9 @@ async function init() {
     Nav.pops++;
     const st = e.state;
     if (!$('#modal').classList.contains('hidden')) {
-      if (!requestCloseModal()) {
-        Nav.push();
-        return;
-      }
+      modalStepBack();
+      Nav.push();
+      return;
     }
     if (!Nav.pendingTab && !leaveLeaseForm()) {
       Nav.push();

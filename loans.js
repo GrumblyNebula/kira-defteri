@@ -705,7 +705,7 @@ function loanSchedule(p, l) {
           b =>
             (b.onclick = () => {
               const x = rows[+b.dataset.payloan];
-              loanPay(x.actual || { loanId: l.id, due: x.date, seq: x.i + 1, id: `mt_${l.id}_${x.date}`, pending: true });
+              withBack(() => loanSchedule(p, l), () => loanPay(x.actual || { loanId: l.id, due: x.date, seq: x.i + 1, id: `mt_${l.id}_${x.date}`, pending: true }));
             }),
         );
       }
@@ -722,7 +722,7 @@ function loanSchedule(p, l) {
         if (target) target.closest('.mlscroll').scrollTop = Math.max(0, target.offsetTop - 120);
       }
       mc('exit', closeModal);
-      mc('bulkSchedule', () => loanBulk(p, l));
+      mc('bulkSchedule', () => withBack(() => loanSchedule(p, l), () => loanBulk(p, l)));
       mc('excel', () => {
         const w = new MiniXLSX.Workbook(),
           s = w.addSheet('Mortgage');

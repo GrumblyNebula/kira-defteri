@@ -796,8 +796,9 @@ function leaseRules(props, raw) {
         category: 'Kira',
         desc: L('Kira', 'Rent'),
         day: c.day || 1,
-        start: (c.from || '9999-12-31').slice(0, 7),
-        end: end === '9999-12-31' ? '' : end.slice(0, 7),
+        // Kirada ay = ait olduğu kira ayı (yattığı ay değil)
+        start: c.from ? leaseFirstKey(c) : '9999-12',
+        end: end === '9999-12-31' || !c.from ? '' : leaseLastPeriod(c),
         amount: rentAt(c, todayISO()) || c.rents?.[0]?.amount || 0,
         active: !!c.auto && isRental(p) && !p.archived && !!c.from,
       });
@@ -811,13 +812,8 @@ function recurrenceAt(r, k) {
   if (r.active === false || (r.start && k < r.start) || (r.end && k > r.end) || (r.skips || []).includes(k))
     return null;
   if (r.leaseId) {
-    const c = r.lease;
-    let amount = rentAt(c, date);
-    if (date < c.from || date > leaseEnd(c)) return null;
-    // Fesihte son ayın kirası kısmi alındıysa o tutar, hiç alınmadıysa 0 (beklenmez)
-    if (c.ended && c.reason === 'terminated' && Number.isFinite(c.lastRent) && k === leaseLastPeriod(c)) amount = c.lastRent;
-    if (!(amount > 0)) return null;
-    return { r: { ...r, amount }, date };
+    const x = rentPeriod(r.lease, k);
+    return x && !x.stub && x.amount > 0 ? { r: { ...r, amount: x.amount }, date: x.due } : null;
   }
   // Yılda bir (DASK, emlak vergisi): başlangıç ayının yıl dönümleri
   if (r.freq === 'year' && r.start && k.slice(5) !== r.start.slice(5)) return null;
@@ -829,12 +825,74 @@ function recAmount(r, k) {
   const s = (r.steps || []).filter(x => x.from <= k).sort((a, b) => a.from.localeCompare(b.from)).at(-1);
   return s ? s.amount : r.amount;
 }
-/** Sözleşmenin son vade ayı (YYYY-MM) */
+/* ---------- Kira ayları ----------
+   Sözleşme, başlangıç gününden itibaren birer aylık dönemlere bölünür. Her dönemin
+     key : kiranın ait olduğu ay (YYYY-MM) → kayıttaki recurPeriod
+     due : paranın yatması beklenen gün
+   Peşinde (varsayılan) para dönem başlarken yatar: 1'inde başlayan kontratta 31.05 de 01.06 da Haziran kirasıdır.
+   Peşin değilse dönem bitince yatar: aynı ödemeler Mayıs kirasıdır. */
+const addMonthKey = (k, n) => addMonthsISO(k + '-01', n).slice(0, 7);
+const monthDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
+/** Ayın 28'i ve sonrasında başlayan dönem, neredeyse tamamı sonraki aya düştüğü için o ayın adını alır */
+const leaseFirstKey = c => (+c.from.slice(8, 10) >= 28 ? addMonthKey(c.from.slice(0, 7), 1) : c.from.slice(0, 7));
+function rentDue(c, i) {
+  const sd = +c.from.slice(8, 10),
+    day = c.day || 1,
+    start = addMonthsISO(c.from, c.prepaid === false ? i + 1 : i),
+    gap = (sd - day + 31) % 31; // ödeme günü dönem başından kaç gün önce
+  if (!gap) return start;
+  const shift = gap <= 7 ? (day < sd ? 0 : -1) : day > sd ? 0 : 1,
+    k = addMonthKey(start.slice(0, 7), shift);
+  return k + '-' + pad(Math.min(day, lastDay(+k.slice(0, 4), +k.slice(5, 7))));
+}
+/** Sözleşmenin k ayına ait kira dönemi. stub: sonda birkaç gün sarkan parça (kira beklenmez) */
+function rentPeriod(c, k) {
+  if (!c?.from) return null;
+  const i = monthDiff(leaseFirstKey(c), k),
+    end = leaseEnd(c);
+  if (i < 0) return null;
+  const start = addMonthsISO(c.from, i);
+  if (start > end) return null;
+  const due = rentDue(c, i),
+    stub = i > 0 && addDays(start, 6) > end;
+  let amount = rentAt(c, c.prepaid !== false && due > start ? due : start);
+  // Fesihte son ayın kirası kısmi alındıysa o tutar, hiç alınmadıysa 0 (beklenmez)
+  if (c.ended && c.reason === 'terminated' && Number.isFinite(c.lastRent) && k === leaseLastPeriod(c)) amount = c.lastRent;
+  return { i, key: k, start, due, stub, amount };
+}
+/** Sözleşmenin son kira ayı (YYYY-MM); sonda sarkan birkaç gün sayılmaz */
 function leaseLastPeriod(c) {
   const end = leaseEnd(c),
-    k = end.slice(0, 7),
-    due = k + '-' + pad(Math.min(c.day || 1, lastDay(+k.slice(0, 4), +k.slice(5, 7))));
-  return due <= end ? k : addMonthsISO(k + '-01', -1).slice(0, 7);
+    k0 = leaseFirstKey(c);
+  let i = Math.max(0, monthDiff(c.from.slice(0, 7), end.slice(0, 7)));
+  while (i > 0 && addDays(addMonthsISO(c.from, i), 6) > end) i--;
+  return addMonthKey(k0, i);
+}
+/** Bu günde yatan para hangi ayın kirası? Vadesi en yakın dönem; hiçbirine yakın değilse '' */
+function rentKeyOfDate(c, date) {
+  const g = monthDiff(leaseFirstKey(c), date.slice(0, 7));
+  let best = '',
+    min = 21;
+  for (let i = Math.max(0, g - 2); i <= g + 2; i++) {
+    const x = rentPeriod(c, addMonthKey(leaseFirstKey(c), i));
+    if (!x) continue;
+    const d = Math.abs(Date.parse(date) - Date.parse(x.due)) / 864e5;
+    if (d < min) [min, best] = [d, x.key];
+  }
+  return best;
+}
+/** Kayıtlı kiraların ay etiketleri topluca kaç ay kaymalı: önce sözleşme dışında en az kayıt kalsın, sonra çoğunluğun vadesine uysun.
+ *  byDate: yalnız yattıkları güne bak ("peşin" kutusu değişince) */
+function rentShift(c, rows, byDate = false) {
+  if (!rows.length) return 0;
+  const votes = new Map([[0, 0]]);
+  for (const t of rows) {
+    const k = rentKeyOfDate(c, t.date),
+      s = k ? monthDiff(t.recurPeriod, k) : null;
+    if (s !== null && Math.abs(s) <= 1) votes.set(s, (votes.get(s) || 0) + 1);
+  }
+  const out = s => (byDate ? 0 : 1) && rows.filter(t => !rentPeriod(c, addMonthKey(t.recurPeriod, s))).length;
+  return [0, 1, -1].map(s => ({ s, o: out(s), v: votes.get(s) || 0 })).sort((a, b) => a.o - b.o || b.v - a.v || Math.abs(a.s) - Math.abs(b.s))[0].s;
 }
 async function propertyCommit(p, records = []) {
   await guardEntries(records);
@@ -1404,7 +1462,9 @@ function bindDepositRows(p, root, after) {
         const [tid, id] = b.dataset.depcal.split('|'),
           t = leaseData(propById(p.id)).tenants.find(x => x.id === tid),
           x = (t?.deposits || []).find(y => y.id === id);
-        x && calendarDialog(depositEvent(propById(p.id), t, x));
+        if (!x) return;
+        const open = () => calendarDialog(depositEvent(propById(p.id), t, x));
+        root.closest('#modal') ? withBack(() => tenantDeposits(p, t), open) : open();
       }),
   );
   $$('[data-depedit]', root).forEach(
@@ -1917,7 +1977,8 @@ function validatePropertyHistory(p, bad) {
           c.track < c.from ||
           !validId(c.recId) ||
           !arr(c.rents, 2000) ||
-          c.rents.some(x => !x || !Mortgage.valid(x.date) || !finite(x.amount));
+          c.rents.some(x => !x || !Mortgage.valid(x.date) || !finite(x.amount)) ||
+          (c.notes !== undefined && (!arr(c.notes, 1000) || c.notes.some(n => !n || !validId(n.id) || !Mortgage.valid(n.date) || !txt(n.text))));
     const leaseAt = list => {
       const c = arr(list, 2000) ? list.find(badLease) : null;
       return L('sözleşme', 'lease') + (c && Mortgage.valid(c.from) ? ' ' + fmtDate(c.from) : '');

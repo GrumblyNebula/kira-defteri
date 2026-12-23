@@ -93,7 +93,7 @@ function calendarDialog(ev0) {
     </div>
     <label class="fld"><span>${L('Notlar', 'Notes')}</span><textarea class="inp" id="cDesc" rows="8">${esc(ev.desc || '')}</textarea></label>
     <p class="small muted">${L('Dosya telefonda üretilir, hiçbir sunucuya gitmez. Takvim ekranı açılmazsa "Paylaş / kaydet" ile Dosyalar\'a kaydedip oradan açabilirsin.', 'The file is made on the phone and sent nowhere. If the calendar screen does not open, use "Share / save" and open it from Files.')}</p>
-    <div class="row formfoot"><button class="btn" id="cNo">${L('Vazgeç', 'Cancel')}</button><button class="btn" id="cShare">${L('Paylaş / kaydet', 'Share / save')}</button><button class="btn primary" id="cOk">${L('Takvime ekle', 'Add to calendar')}</button></div></div>`,
+    <div class="row formfoot"><button class="btn" id="calNo">${L('Vazgeç', 'Cancel')}</button><button class="btn" id="cShare">${L('Paylaş / kaydet', 'Share / save')}</button><button class="btn primary" id="cOk">${L('Takvime ekle', 'Add to calendar')}</button></div></div>`,
     el => {
       const read = () => ({
         ...ev,
@@ -134,7 +134,7 @@ function calendarDialog(ev0) {
           name: (safeName(e.title) || 'Takvim') + '.ics',
         };
       };
-      $('#cNo', el).onclick = closeModal;
+      $('#calNo', el).onclick = closeModal;
       $('#cShare', el).onclick = async () => {
         try {
           const f = file();
