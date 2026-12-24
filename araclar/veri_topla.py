@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -23,6 +24,28 @@ def get(url, extra=None):
     req = urllib.request.Request(url, headers={'User-Agent': 'mulk-defteri-veri/1.0 (+github actions)', 'Accept': '*/*', 'Accept-Language': 'tr', **(extra or {})})
     with urllib.request.urlopen(req, timeout=40) as r:
         return r.read().decode('utf-8', 'replace')
+
+
+def patient_get():
+    """Çok parçalı kaynaklar için: "yavaş ol" (429) ya da geçici sunucu hatasında bekleyip yeniden dener; toplam bekleme en çok 8 dakika"""
+    left = [480]
+
+    def fetch(url):
+        for n in range(8):
+            try:
+                return get(url)
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 500, 502, 503, 504):
+                    raise
+                asked = str((e.headers or {}).get('Retry-After') or '')
+                wait = min(int(asked) + 1 if asked.isdigit() else 15 * 2**n, 300)
+                if n == 7 or wait > left[0]:
+                    raise
+                left[0] -= wait
+                print(f'  {e.code}: {wait} sn bekleniyor')
+                time.sleep(wait)
+
+    return fetch
 
 
 def idx(k):
@@ -249,22 +272,24 @@ def sa_rent(now):
     name = 'National-Digital/sa-private-rents-by-suburb'
     status = data.get('status', {})
 
+    fetch_page = patient_get()
+
     def fetch():
-        meta = json.loads(get(f'https://huggingface.co/datasets/{name}/resolve/main/publicdata.json'))
+        meta = json.loads(fetch_page(f'https://huggingface.co/datasets/{name}/resolve/main/publicdata.json'))
         version = re.search(r'20\d{2}-\d{2}-\d{2}', json.dumps(meta)).group(0)
         q = quarter_of(str(meta.get('version') or version)[:10])
         if q in data.get('q', {}):
             return
         base = 'https://datasets-server.huggingface.co/'
-        split = json.loads(get(base + 'splits?dataset=' + urllib.parse.quote(name, safe='')))['splits'][0]
+        split = json.loads(fetch_page(base + 'splits?dataset=' + urllib.parse.quote(name, safe='')))['splits'][0]
         rows, off = [], 0
         while off < 20000:
-            part = json.loads(get(base + 'rows?' + urllib.parse.urlencode({'dataset': name, 'config': split['config'], 'split': split['split'], 'offset': off, 'length': 100})))
+            part = json.loads(fetch_page(base + 'rows?' + urllib.parse.urlencode({'dataset': name, 'config': split['config'], 'split': split['split'], 'offset': off, 'length': 100})))
             rows += [r['row'] for r in part['rows']]
             off += 100
             if off >= part.get('num_rows_total', 0) or not part['rows']:
                 break
-            time.sleep(0.4)
+            time.sleep(1.5)
         data['q'] = dict(sorted({**data.get('q', {}), q: sa_rows(rows)}.items())[-24:])
 
     runner(status, now)('SA kira raporu', fetch)
@@ -275,7 +300,6 @@ def sa_rent(now):
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     market(now)
-    sa_rent(now)
     data = load(OUT)
     series, hpi, status = data.get('series', {}), data.get('hpi', {}), data.get('status', {})
     imf = data.get('imf', {})
@@ -296,6 +320,7 @@ def main():
     if not any(s['ok'] for s in status.values()):
         raise SystemExit('Hiçbir kaynak gelmedi; dosya değiştirilmedi')
     dump(OUT, {'app': 'mulk-defteri-veri', 'at': now.isoformat(timespec='seconds'), 'status': status, 'series': series, 'hpi': hpi, 'imf': imf})
+    sa_rent(now)  # en yavaş kaynak; diğerleri yazıldıktan sonra
 
 
 if __name__ == '__main__':
