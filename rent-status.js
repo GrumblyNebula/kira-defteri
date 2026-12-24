@@ -29,6 +29,13 @@ function rentMark(p, c, k) {
   if (money && !(txIndex().rec.get(c.recId + '|' + k) || []).some(t => !t.pending)) return null;
   return splits.length ? { ...m, splits } : null;
 }
+/** Ayı kapatan depozitoların hepsi peşin alınmış "son ay" kirası mı */
+const rentByLast = (p, m) => {
+  const ids = (m?.splits || []).filter(s => s.why === 'deposit').flatMap(s => s.depIds || []);
+  if (!ids.length) return false;
+  const rows = leaseData(p).tenants.flatMap(t => t.deposits || []).filter(x => ids.includes(x.id));
+  return rows.length > 0 && rows.every(x => depType(x) === 'last');
+};
 const rentDebt = m => m?.splits.find(s => s.why === 'later' && s.amount > 0.004) || null;
 /** {st: paid|partial|none|debt|late|wait, got, mark, txs} */
 function rentStatus(p, c, x, today = todayISO(p)) {
@@ -36,7 +43,7 @@ function rentStatus(p, c, x, today = todayISO(p)) {
     mark = rentMark(p, c, x.key),
     got = Money.sum(txs, t => t.amount),
     offset = Money.sum((mark?.splits || []).filter(s => s.why === 'expense'), s => s.amount);
-  const st = rentDebt(mark) ? 'debt' : mark ? (mark.splits.every(s => s.why === 'expense') ? 'paid' : got > 0.004 ? 'partial' : 'none') : txs.length ? 'paid' : x.dueDate <= today ? 'late' : 'wait';
+  const st = rentDebt(mark) ? 'debt' : mark ? (mark.splits.every(s => s.why === 'expense' || (s.why === 'deposit' && rentByLast(p, mark))) ? 'paid' : got > 0.004 ? 'partial' : 'none') : txs.length ? 'paid' : x.dueDate <= today ? 'late' : 'wait';
   return { st, got: Money.add(got, -offset), mark, txs };
 }
 /** Kısa açıklama: "3.000 ₺ masrafa düşüldü · 11.000 ₺ depozitodan" */
@@ -44,7 +51,7 @@ function rentMarkText(p, m) {
   const money = a => fmtMoney(a, p.currency),
     one = {
       expense: a => L(`${money(a)} masrafa düşüldü`, `${money(a)} offset`),
-      deposit: () => L('depozitoya sayıldı', 'counted from the deposit'),
+      deposit: () => (rentByLast(p, m) ? L('peşin ödenmişti (son ay)', 'prepaid (last month)') : L('depozitoya sayıldı', 'counted from the deposit')),
       waive: a => L(`${money(a)} alınmadı`, `${money(a)} waived`),
       later: a => L(`${money(a)} borç`, `${money(a)} owed`),
       other: a => L(`${money(a)} yatmadı`, `${money(a)} not received`),
@@ -121,17 +128,22 @@ function rentForm(p, c, k) {
     main = own.find(t => !t.part) || own[0],
     foreign = !own.length && s0.txs.length, // elle girilmiş kira: buradan yönetilmez
     held = leaseDeposit(p, c).total + Money.sum((prev?.splits || []).filter(s => s.why === 'deposit'), s => s.amount),
+    prevLast = (ids => Money.sum(leaseData(p).tenants.flatMap(t => t.deposits || []).filter(d => ids.includes(d.id) && depType(d) === 'last'), d => d.amount))((prev?.splits || []).flatMap(s => s.depIds || [])),
+    heldLast = Money.add(leaseDeposit(p, c).last, prevLast),
     debt = rentDebt(prev),
     expect = x.amount || main?.amount || 0,
     txt = v => String(Money.round(v)).replace('.', I18N.lang === 'en' ? '.' : ','),
     parts = own.filter(t => t.part),
-    outs = D.tx.filter(t => t.propertyId === p.id && t.type === 'out' && !t.pending && !t.loanId && !Categories.isAcq(t) && Math.abs(daysBetween(t.date, x.dueDate)) <= 120 && !prev?.splits.some(s => s.made && s.txId === t.id)).sort((a, b) => b.date.localeCompare(a.date));
-  let mode = prev ? (s0.got > 0.004 ? 'part' : 'none') : 'full',
+    outs = D.tx.filter(t => t.propertyId === p.id && t.type === 'out' && !t.pending && !t.loanId && !Categories.isAcq(t) && Math.abs(daysBetween(t.date, x.dueDate)) <= 120 && !prev?.splits.some(s => s.made && s.txId === t.id)).sort((a, b) => b.date.localeCompare(a.date)),
+    // Son ayın kirası peşin alındıysa pencere ona hazır açılır
+    useLast = !prev && !s0.txs.length && heldLast > 0.004 && k === leaseLastPeriod(c);
+  let mode = prev ? (s0.got > 0.004 ? 'part' : 'none') : useLast ? 'none' : 'full',
     splits = (prev?.splits || []).map(s => ({ ...s }));
   openModal(
     `<h3>${rentLabel(k)}</h3><div class="mlform rent-form">
     ${ms('Kira|Rent', fmtMoney(expect, p.currency) + ` <span class="small muted">· ${L('vade', 'due')} ${fmtDate(x.dueDate)}</span>`)}
     ${s0.txs.length || prev ? `<p class="small muted">${L('Şu an', 'Now')}: ${s0.got > 0.004 ? L(`${fmtMoney(s0.got, p.currency)} yattı`, `${fmtMoney(s0.got, p.currency)} received`) : L('yatmadı', 'not received')}${prev ? ' · ' + rentMarkText(p, prev) : ''}</p>` : ''}
+    ${useLast ? `<div class="alert"><div>${L(`Son ay kirası peşin alınmış (${fmtMoney(heldLast, p.currency)}). Kaydet dersen bu aya sayılır, yeni gelir yazılmaz.`, `Last month’s rent was prepaid (${fmtMoney(heldLast, p.currency)}). Save to use it for this month; no new income is recorded.`)}</div></div>` : ''}
     ${debt ? `<div class="alert rent-debt"><div><b>${L('Kalan borç', 'Still owed')}: ${fmtMoney(debt.amount, p.currency)}</b></div><div class="fields2">${field('debtDate', 'Yattığı gün|Received on', today, 'date') + field('debtAmt', 'Tutar|Amount', txt(debt.amount))}</div>${mb('debtOk', 'Kalanı yattı|Received', 'primary block')}</div>` : ''}
     ${
       foreign
@@ -180,13 +192,15 @@ function rentForm(p, c, k) {
         const left = Money.add(rest(), -Money.sum(splits, s => s.amount)),
           exp = Money.sum(splits.filter(s => s.why === 'expense'), s => s.amount),
           dep = Money.sum(splits.filter(s => s.why === 'deposit'), s => s.amount),
+          // Son ay depozitosu alındığı gün gelir yazıldı; burada yalnız emanetten sayılan kısım gelirdir
+          depInc = Money.round(Math.max(0, dep - heldLast)),
           inc = Money.add(got(), exp);
         $('#rsLeft', root).textContent = mode === 'none' ? L('Neden yatmadı?', 'Why was it not paid?') : L(`Kalan ${fmtMoney(rest(), p.currency)} ne oldu?`, `What happened to the remaining ${fmtMoney(rest(), p.currency)}?`);
         $('#rsInfo', root).innerHTML =
           (inc > 0.004 ? ms('Kira geliri|Rent income', fmtMoney(inc, p.currency)) : '') +
-          (dep > 0.004 ? ms('Depozitodan gelir|Income from deposit', fmtMoney(dep, p.currency)) + ms('Kalan depozito|Deposit left', fmtMoney(Money.add(held, -dep), p.currency)) : '') +
+          (dep > 0.004 ? (dep - depInc > 0.004 ? ms('Peşin alınmış son ay|Prepaid last month', fmtMoney(Money.add(dep, -depInc), p.currency)) : '') + (depInc > 0.004 ? ms('Depozitodan gelir|Income from deposit', fmtMoney(depInc, p.currency)) : '') + ms('Kalan depozito|Deposit left', fmtMoney(Money.add(held, -dep), p.currency)) : '') +
           (exp > 0.004 ? ms('Gider|Expense', fmtMoney(exp, p.currency)) : '') +
-          ms('Elimize geçen|Net', fmtMoney(got() + dep, p.currency)) +
+          ms('Elimize geçen|Net', fmtMoney(got() + depInc, p.currency)) +
           (mode !== 'full' && usesDep() ? `<p class="small muted">${L('Depozitoya sayılınca bu ay kapanır, borç kalmaz.', 'Counting the deposit settles this month.')}</p>` : '') +
           (mode !== 'full' && !usesDep() && Math.abs(left) > 0.004 ? `<p class="small late">⚠️ ${left > 0 ? L(`${fmtMoney(left, p.currency)} için sebep seçilmedi.`, `${fmtMoney(left, p.currency)} has no reason yet.`) : L(`Sebepler kalandan ${fmtMoney(-left, p.currency)} fazla.`, `Reasons exceed the remainder by ${fmtMoney(-left, p.currency)}.`)}</p>` : '');
       };
@@ -331,9 +345,16 @@ function rentForm(p, c, k) {
             if (s.why === 'deposit') {
               let need = z.amount;
               z.depIds = [];
-              for (const [type, have] of Object.entries(depositBalances(deps))) {
+              for (const [type, have] of Object.entries(depositBalances(deps)).sort((a, b) => (b[0] === 'last') - (a[0] === 'last'))) {
                 const a = Money.round(Math.min(need, have));
                 if (!(a > 0.004)) continue;
+                if (type === 'last') {
+                  const row = { id: uid(), date, amount: a, kind: 'retained', type, note: rentLabel(k), leaseId: lease.id };
+                  deps = [...deps, row];
+                  z.depIds.push(row.id);
+                  need = Money.round(need - a);
+                  continue;
+                }
                 const t = {
                   id: uid(),
                   type: 'in',

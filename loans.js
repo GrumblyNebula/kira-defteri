@@ -169,7 +169,7 @@ function loanView() {
   const loans = D.loans.filter(l => l.propertyId === p.id),
     money = n => fmtMoney(n, p.currency);
   $('#view').innerHTML =
-    `<div class="spread">${mb('back', '‹ ' + esc(p.name))}<h2>Mortgage</h2></div>` +
+    `<div class="spread">${mb('back', '‹ ' + esc(p.name))}<h2>Mortgage</h2></div>${useOf(p) === 'land' ? '' : '<div id="pjBox"></div><div id="riBox"></div>'}` +
     loans
       .map(l => {
         const z = plans.get(l.id);
@@ -202,6 +202,8 @@ function loanView() {
       .join('') +
     `<div class="card">${mb('add', '+ Mortgage', 'primary')}<p class="small muted">${mt('Karma kredi için iki ayrı bölüm ekleyin. Ödenen tutarlar yalnızca onaylı kayıtları içerir.|Use two loans for split rates. Paid totals only include confirmed entries.')}</p></div>`;
   mc('back', () => closeProperty());
+  if ($('#pjBox')) pjLoanCard(p, $('#pjBox'));
+  rentInsteadCard(p, $('#riBox')).catch(console.warn);
   mc('add', () => loanEdit(p));
   fillFx($('#view'));
   for (const l of loans) {

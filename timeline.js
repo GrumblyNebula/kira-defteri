@@ -6,11 +6,19 @@ const TL = { scale: 0, left: null, sel: null, full: false };
 function leaseGaps(p) {
   const list = leasesOf(p),
     today = todayISO(p),
-    out = [];
+    out = [],
+    stays = staysOf(p);
   if (!list.length) return out;
   let cur = acqOf(p).date || list[0].from;
   const push = (a, b, prev, next) => {
     if (a > b) return;
+    // Oturma dönemi boş gün değildir: aralıktan çıkarılır
+    const s = stays.find(x => x.from <= b && (x.to || '9999-12-31') >= a);
+    if (s) {
+      push(a, addDays(s.from, -1), prev, next);
+      if (s.to) push(addDays(s.to, 1), b, prev, next);
+      return;
+    }
     const days = daysBetween(a, b) + 1,
       rent = (prev || next)?.rents?.at(-1)?.amount || 0;
     out.push({ a, b, days, loss: Math.round((rent * 12 * days) / 365), prev, next, open: !next && !prev?.ended, now: !next, note: (p.gaps || []).find(g => g.from >= a && g.from <= b)?.note || '' });
@@ -41,7 +49,7 @@ function gapForm(p, g) {
     ${g.prev ? ms('Çıkan|Left', esc(nm(g.prev))) : ''}${g.next ? ms('Giren|Moved in', esc(nm(g.next))) : ''}
     ${g.loss ? ms('Yaklaşık kira kaybı|Estimated lost rent', '≈ ' + fmtMoney(g.loss, p.currency).replace(/[,.]00(?=\D*$)/, '')) : ''}
     <p class="small muted">${g.open ? L('Kontrat girilmemiş de olabilir. ', 'A lease may not have been entered. ') : ''}${L('Kira kaybı bilgi içindir, toplamlara girmez.', 'Lost rent is informational only.')}</p>
-    <button type="button" class="btn block" id="gapLease">+ ${L('Bu tarihlere sözleşme gir', 'Add a lease for these dates')}</button>
+    <button type="button" class="btn block" id="gapLease">+ ${L('Bu tarihlere sözleşme gir', 'Add a lease for these dates')}</button><button type="button" class="btn block" id="gapStay">${L('Boş değildi: biz ya da akraba oturdu', 'Not vacant: we or relatives lived here')}</button>
     <label class="fld"><span>${L('Neden boştu? · isteğe bağlı', 'Why was it vacant? · optional')}</span><textarea class="inp" id="ml_gapNote" rows="2" maxlength="3000" placeholder="${L('Örn. boya yapıldı, ilan 2 ay kaldı', 'E.g. painted, listed for 2 months')}">${esc(g.note)}</textarea></label>
     <div class="row formfoot">${mb('exit', 'Vazgeç|Cancel')}${mb('gapOk', 'Kaydet|Save', 'primary')}</div></div>`,
     root => {
@@ -50,6 +58,7 @@ function gapForm(p, g) {
         closeModal();
         openLeaseForm(p, { from: g.a, to: g.now ? '' : g.b });
       };
+      $('#gapStay', root).onclick = () => stayForm(p, { from: g.a, to: g.now ? '' : g.b });
       mc('gapOk', async () => {
         const note = mv('gapNote').trim(),
           fresh = propById(p.id);
@@ -68,7 +77,7 @@ function timelineSVG(p, scale, big) {
     today = todayISO(p),
     bought = acqOf(p).date,
     ends = list.map(c => (leaseEnd(c) === '9999-12-31' ? addDays(today, 180) : leaseEnd(c))),
-    t0 = addDays([bought || list[0].from, list[0].from].sort()[0], -20),
+    t0 = addDays([bought || list[0].from, list[0].from, ...staysOf(p).map(s => s.from)].sort()[0], -20),
     t1 = addDays([...ends, today].sort().at(-1), 40),
     x = d => Math.round(daysBetween(t0, d) * scale * 10) / 10,
     w = Math.ceil(x(t1)),
@@ -109,6 +118,13 @@ function timelineSVG(p, scale, big) {
       label = g.now ? L(`Boş · ${g.days} gündür`, `Vacant · ${g.days} days`) : ww > 74 ? L(`Boş · ${g.days} gün`, `Vacant · ${g.days} d`) : L('Boş', 'Vacant');
     body += `<rect class="tl-gap" x="${a}" y="${Y}" width="${ww}" height="${BH}"/>${label.length * 6.4 + 6 < ww || ww > 34 ? `<text class="tl-glab" x="${a + ww / 2}" y="${Y + BH / 2 + 4}" text-anchor="middle">${ww > label.length * 6.4 + 4 ? label : L('Boş', 'Vac.')}</text>` : ''}`;
     hits += hit({ type: 'gap', g }, a, Y, ww, BH);
+  }
+  for (const s of staysOf(p)) {
+    const e = s.to || today,
+      a = Math.max(0, x(s.from)),
+      ww = Math.max(3, x(addDays(e, 1)) - a - 1.5);
+    body += `<g class="tl-stay tl-stay-${s.kind}"><rect x="${a}" y="${Y}" width="${ww}" height="${BH}" rx="6"/><text class="tl-name" x="${a + 8}" y="${Y + 23}">${esc(cut(mt(STAY_KINDS[s.kind]), ww - 12, 7.6))}</text></g>`;
+    hits += hit({ type: 'stay', s }, a, Y, ww, BH);
   }
   list.forEach((c, i) => {
     const a = x(c.from),
@@ -156,7 +172,7 @@ function timelineSVG(p, scale, big) {
 const tlSpanDays = p => {
   const list = leasesOf(p),
     today = todayISO(p);
-  return daysBetween([acqOf(p).date || list[0].from, list[0].from].sort()[0], [...list.map(c => (leaseEnd(c) === '9999-12-31' ? addDays(today, 180) : leaseEnd(c))), today].sort().at(-1)) + 60;
+  return daysBetween([acqOf(p).date || list[0].from, list[0].from, ...staysOf(p).map(s => s.from)].sort()[0], [...list.map(c => (leaseEnd(c) === '9999-12-31' ? addDays(today, 180) : leaseEnd(c))), today].sort().at(-1)) + 60;
 };
 const tlLegend = () =>
   `<div class="tl-legend small muted">${[
@@ -174,7 +190,7 @@ function tlInfoHTML(p) {
   if (!c) return `<p class="small muted">${L('Kontrata, noktaya ya da boş alana dokun.', 'Tap a lease, a dot or a vacant gap.')}</p>`;
   const t = leaseData(p).tenants.find(x => x.id === c.tenantId),
     occ = leaseOccurrences(p, c),
-    paid = occ.filter(x => occTx(x.r, x.key).some(y => !y.pending)).length;
+    paid = occ.filter(x => occTx(x.r, x.key).some(y => !y.pending) || rentStatus(p, c, x).st === 'paid').length;
   return `<div class="spread"><b>${esc(t?.name || '—')}</b><span class="tag">${esc(mt(LEASE_STATES[leaseState(p, c)]))}</span></div>
     <p class="small muted">${fmtDate(c.from)} – ${leaseEnd(c) === '9999-12-31' ? '…' : fmtDate(leaseEnd(c))} · ${fmtMoney(c.rents?.at(-1)?.amount || 0, p.currency)} · ${L(`${paid}/${occ.length} yattı`, `${paid}/${occ.length} received`)}</p>
     ${c.endNote ? `<p class="small">✕ ${esc(c.endNote)}</p>` : ''}${leaseNotesHTML(c)}
@@ -188,6 +204,7 @@ function tlBind(p, root, items, redraw) {
     }
     closeTimelineFull();
     if (o.type === 'gap') gapForm(p, o.g);
+    else if (o.type === 'stay') stayForm(p, { id: o.s.id });
     else rentForm(p, o.c, o.k);
   };
   $$('[data-tl]', root).forEach(r => (r.onclick = () => act(items[+r.dataset.tl])));

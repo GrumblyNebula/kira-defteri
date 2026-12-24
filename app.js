@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.42.0';
+const APP_VERSION = '0.44.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -1838,6 +1838,12 @@ function viewProperty() {
       (c.onchange = async () => {
         const x = planned.find(it => it.r.id === c.dataset.tick);
         if (!x) return;
+        // Son ayın kirası peşin alındıysa ikinci kez gelir yazılmasın: ay penceresi açılır
+        const lease = x.r.leaseId && leaseData(p).leases.find(z => z.id === x.r.leaseId);
+        if (lease && x.key === leaseLastPeriod(lease) && leaseDeposit(p, lease).last > 0.004) {
+          c.checked = false;
+          return rentForm(p, lease, x.key);
+        }
         c.disabled = true;
         await confirmPlanned(x);
       }),
@@ -3794,8 +3800,8 @@ function viewAyar() {
         <option value="en">English</option>
       </select></label>
     </div>
-    <div class="section-title">${L('Enflasyon ve altın', 'Inflation and gold')}</div>
-    <div class="card" id="extraCard">${extraDataCardHTML()}</div>
+    <div class="section-title">${L('Enflasyon ve kur', 'Inflation and rates')}</div>
+    <div class="card" id="extraCard">${inflCardHTML()}</div>
     <div class="section-title">Google hatırlatmaları</div>
     <div class="card" id="grCard">${googleCardHTML()}</div>
     <div class="section-title">Köprü ve kurlar</div>
@@ -3835,13 +3841,12 @@ function viewAyar() {
   $('#aLang').onchange = event => I18N.setLang(event.target.value);
   bindPcloudCard();
   bindGoogleCard();
-  bindExtraDataCard();
-  if (!ExtraData.manual)
-    ExtraData.load().then(() => {
-      if (S.view !== 'ayar' || !$('#extraCard')) return;
-      $('#extraCard').innerHTML = extraDataCardHTML();
-      bindExtraDataCard();
-    });
+  bindInflCard();
+  invPrepare().then(() => {
+    if (S.view !== 'ayar' || !$('#extraCard') || $('#extraCard').contains(document.activeElement)) return;
+    $('#extraCard').innerHTML = inflCardHTML();
+    bindInflCard();
+  });
 
   $('#aRateSave').onclick = async () => {
     const v = $('#aRateEp').value.trim().replace(/\/+$/, '');
@@ -4125,6 +4130,7 @@ function propForm(init = {}) {
       .map(c => `<option value="${c}" ${c === p.currency ? 'selected' : ''}>${CURS[c].label}</option>`)
       .join('')}</select></label></div>
     <label class="fld"><span>${L('Saat dilimi (evin yerel saati)', 'Time zone (local time of the property)')}</span><select class="sel" id="pTZ">${tzOptions(p.tz || '', L('Ülkeye göre', 'By country'))}</select></label>
+    ${specFieldsHTML(p)}
     ${used ? '<p class="muted small" style="margin-top:-4px">Bu evin kayıtları olduğu için para birimi kilitli (eski kayıtların tutarları bozulmasın).</p>' : ''}
     <label class="fld"><span>pCloud klasörü (Gayrimenkul altındaki yol)</span><input class="inp" id="pFolder" value="${esc(p.folder)}" placeholder="${esc(Countries.get(code0).folder)}/Şehir/KİRALAMA" autocapitalize="off"></label>
     <p class="muted small">${L('Belgeler', 'Documents')}: <code class="path">[${L('klasör', 'folder')}]/[${L('yıl', 'year')}]/</code> ${DOC_DIRS.expense}/[${L('ay', 'month')}], ${DOC_DIRS.income}/[${L('ay', 'month')}], ${DOC_DIRS.contract}, ${DOC_DIRS.tenant}/[${L('kiracı', 'tenant')}] · <code class="path">[${L('klasör', 'folder')}]/${DOC_DIRS.purchase}</code>. ${L('Klasörü değiştirirsen belgeler eşitlemede yeni yere taşınır.', 'If you change the folder, documents move on the next sync.')}</p>
@@ -4143,6 +4149,7 @@ function propForm(init = {}) {
       $('#pCountry', el).onchange = e => {
         if (!used) $('#pCur', el).value = Countries.get(e.target.value).currency;
         updPlaceholder();
+        useHint();
       };
       updPlaceholder();
       const useHint = () => {
@@ -4151,6 +4158,7 @@ function propForm(init = {}) {
           own: 'Vergi raporlarına girmez; sadece gider ve hatırlatma takibi.',
           land: 'Vergi raporlarına girmez; emlak vergisi gibi giderler takip edilir.',
         }[$('#pUse', el).value];
+        specToggle(el, $('#pCountry', el).value, $('#pUse', el).value);
       };
       $('#pUse', el).onchange = useHint;
       useHint();
@@ -4182,6 +4190,12 @@ function propForm(init = {}) {
           return toast('Klasör yolunda . veya .. kullanılamaz');
         const folder = folderRaw || `${Countries.get(country).folder}/${name}/KİRALAMA`;
         const icon = $('input[name="pIcon"]:checked', el)?.value || 'house';
+        let spec;
+        try {
+          spec = readSpec(el, specOf(p));
+        } catch (e) {
+          return toast(e.message);
+        }
         await save('props', {
           ...p,
           id: p.id || uid(),
@@ -4193,6 +4207,7 @@ function propForm(init = {}) {
           icon,
           tz: $('#pTZ', el).value || '',
           propertyType: $('#pType', el).value,
+          ...(Object.keys(spec).length || p.spec ? { spec } : {}),
           order: p.order ?? D.props.length,
         });
         closeModal();
@@ -4924,7 +4939,7 @@ const Sync = {
           await PCloud.call('deletefolderrecursive', { folderid: id });
           PCloud.goneFolders.add(id);
           n++;
-          // Boş kalan üst klasörler de (ör. "TR/Mersin/KİRALAMA" silinince boş kalan "TR/Mersin").
+          // Boş kalan üst klasörler de (ör. "TR/Ev 1/KİRALAMA" silinince boş kalan "TR/Ev 1").
           // pCloud az önce silinen klasörü bir süre listede gösterebilir: onu saymıyoruz.
           // Kök klasöre ve içinde başka bir şey olan klasöre dokunulmaz.
           const segs = path.split('/');
@@ -5073,6 +5088,7 @@ const Sync = {
       step = 'Ek veri (enflasyon/altın)';
       try {
         if (await ExtraData.sync(vid)) changed = true;
+        if (await Infl.sync(vid)) changed = true;
       } catch (e) {
         console.warn(e);
       }
@@ -5220,6 +5236,16 @@ async function fillMissingRates({ quiet = true } = {}) {
         transaction.oncomplete = () => resolve(n);
         transaction.onabort = () => reject(transaction.error);
       });
+    }
+    // Alış gününün kuru alınamamışsa (çevrimdışı kayıt) sonradan tamamla.
+    // updatedAt değişmez: başka cihazdan ya da yedekten gelen daha yeni ev kaydını ezmesin
+    for (const p of D.props) {
+      if (!(p.acq?.price > 0) || !Mortgage.valid(p.acq.date) || p.acq.rates?.USD > 0) continue;
+      const fx = await valueFX(p.acq.date),
+        now = await DB.get('props', p.id);
+      if (!fx.rates || !now || now.deleted || now.acq?.date !== p.acq.date) continue;
+      await DB.put('props', { ...now, acq: { ...now.acq, rates: fx.rates, rateDate: fx.rateDate } }, true);
+      count++;
     }
   } finally {
     fillingRates = false;

@@ -111,8 +111,14 @@ function valueView() {
     (rows.length < 2 ? 'disabled' : '') +
     '>' +
     L(S.valueGraph ? 'Grafiği gizle' : 'Grafikle göster', S.valueGraph ? 'Hide chart' : 'Show chart') +
-    '</button><div id="valueChart"></div>';
+    '</button><div id="valueChart"></div><div id="mkBox"></div>';
   $('#subBack').onclick = subBack;
+  $('#mkBox').innerHTML = marketCardHTML(p);
+  bindMarketCard(p);
+  if (!Market.feed || !Infl.st)
+    ExtraData.load().then(() => {
+      if (S.view === 'value' && $('#mkBox') && S.propOpen === p.id) (($('#mkBox').innerHTML = marketCardHTML(p)), bindMarketCard(p));
+    });
   $('#valueAdd').onclick = () => valueForm(p);
   $('#valueCost').onclick = () => purchaseForm(p);
   fillFx($('#view'));
@@ -423,6 +429,7 @@ function purchaseForm(p) {
     <p class="small muted" id="aPayHint"></p>
     <div id="acq_payment">${payRows.map(x => acqRowHTML('payment', x)).join('')}</div>
     <button type="button" class="btn small" data-addrow="payment">+ ${L('Ödeme', 'Payment')}</button></section>
+  ${fundsHTML(p)}
   <section class="formgroup"><h4>${L('Alış masrafları', 'Purchase costs')}</h4>
     <p class="small muted">${L('Sadece devlete, aracılara ve bankaya alış için ödenenler (türünü seç). Tadilat, eşya, DASK/sigorta ve satışta paylaştırılan vergi/aidat normal gider olarak kaydedilir.', 'Only what was paid to government, intermediaries and the bank for the purchase (pick a type). Renovation, furniture, insurance and settlement adjustments are recorded as normal expenses.')}</p>
     <div id="acq_cost">${costRows.map(x => acqRowHTML('cost', x, p)).join('')}</div>
@@ -571,6 +578,7 @@ function purchaseForm(p) {
         if (!e.target.closest('#acqLoan') || e.target.id === 'ml_a_balance') sum();
       });
       bindRows();
+      bindFunds(root);
       setPay(financed ? 'loan' : 'cash');
       fillFx(root);
       $('#aLoanEdit', root) && ($('#aLoanEdit', root).onclick = () => loanEdit(p, loan));
@@ -599,6 +607,7 @@ function purchaseForm(p) {
         if (cost.some(r => !r.desc)) bad(L('"Diğer" türündeki masrafın adını yaz.', 'Name each "Other" cost.'));
         const early = date ? D.tx.filter(t => t.propertyId === p.id && !Categories.isAcq(t) && !t.pending && t.date < date) : [];
         if (early.length && date !== a.date && !window.confirm(L(`${early.length} gelir/gider kaydı yeni alış tarihinden (${fmtDate(date)}) önce kalıyor. Yine de kaydedilsin mi?`, `${early.length} entries are dated before the new purchase date. Save anyway?`))) return;
+        const funds = readFunds(root);
         const res = mv('aRes');
         if (res && !Mortgage.valid(res)) bad(L('Mukimlik tarihini kontrol et.', 'Check residency date.'));
         // Gömülü kredi formu: doldurulduysa önce doğrula (hatalıysa hiçbir şey kaydedilmez)
@@ -651,7 +660,7 @@ function purchaseForm(p) {
           ...fresh,
           cost: price,
           bought: date,
-          acq: { price, date, financed, note: mv('aNote').trim(), rates: fx.rates || null, rateDate: fx.rateDate || '' },
+          acq: { price, date, financed, note: mv('aNote').trim(), rates: fx.rates || null, rateDate: fx.rateDate || '', ...(funds.length ? { funds } : {}) },
         });
         if (records.length) await DB.insertAll('tx', records, { replace: true });
         if (loanFilled) await loanApi.save();
@@ -1373,8 +1382,11 @@ function addMonthsISO(iso, n) {
     last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
   return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
+/* Security / pet / anahtar emanettir: alınması gelir, iadesi gider değildir; alıkonursa gelirdir.
+   Son ay (v0.43) peşin alınmış kiradır: alınınca gelir, iade edilirse gider; kiraya sayılınca ya da alıkonunca yeni kayıt açılmaz. */
 const DEPOSIT_TYPES = {
-  security: 'Güvence depozitosu (security deposit / bond)|Security deposit / bond',
+  security: 'Security depozito (güvence, bond)|Security deposit / bond',
+  last: 'Son ay kirası (peşin alınan)|Last month’s rent (prepaid)',
   pet: 'Evcil hayvan depozitosu (pet deposit)|Pet deposit',
   key: 'Anahtar depozitosu (key deposit)|Key deposit',
   other: 'Diğer depozito|Other deposit',
@@ -1413,6 +1425,63 @@ function depositBalances(rows) {
 function depositItems(p) {
   return leaseData(p).tenants.flatMap(t => (t.deposits || []).map(x => ({ p, t, x })));
 }
+/** Hareketin para kaydı: 'in' gelir, 'out' gider, '' kayıt yok. inc: alıkonulan emanet gelire yazılsın mı */
+const depEntry = (x, inc) => (x.planned ? '' : depType(x) === 'last' ? { received: 'in', returned: 'out' }[x.kind] || '' : x.kind === 'retained' && inc ? 'in' : '');
+/** Depozitolar değişince bağlı gelir/gider kayıtlarını eşle. Yalnız eklenen, değişen ve silinen hareketlere dokunur.
+ *  Satırdaki geçici _inc, "gelire de yaz" kutusudur. Kiracı silinince onun hareketleri de silinmiş sayılır. */
+async function depositEntries(p, before, after) {
+  const flat = list => new Map(list.flatMap(t => (t.deposits || []).map(x => [x.id, { t, x }]))),
+    was = flat(before),
+    now = flat(after),
+    changes = [],
+    stamp = Date.now(),
+    fixed = new Map(),
+    drop = x => {
+      const y = x.txId && D.tx.find(z => z.id === x.txId);
+      if (y) changes.push({ ...y, deleted: true, updatedAt: stamp });
+    };
+  for (const [id, { x }] of was) if (!now.has(id)) drop(x);
+  for (const [id, { t, x: x0 }] of now) {
+    const old = was.get(id),
+      { _inc, ...x } = x0;
+    if (old && old.t.id === t.id && _inc === undefined && JSON.stringify(old.x) === JSON.stringify(x)) continue;
+    const type = depEntry(x, _inc ?? !!x.txId),
+      linked = x.txId ? D.tx.find(z => z.id === x.txId) : null;
+    if (!type) {
+      if (linked) drop(x);
+      delete x.txId;
+    } else {
+      const same = linked && old && linked.type === type && old.x.kind === x.kind && depType(old.x) === depType(x),
+        tx = {
+          ...(linked || { id: uid(), createdBy: who() }),
+          type,
+          propertyId: p.id,
+          currency: p.currency,
+          date: x.date,
+          category: type === 'out' ? 'Diğer' : 'Diğer kira geliri',
+          desc: same ? linked.desc : `${t.name} · ${depType(x) === 'last' ? (type === 'in' ? L('son ay kirası (peşin)', 'last month’s rent (prepaid)') : L('son ay kirası iadesi', 'last month’s rent returned')) : L('alıkonulan depozito', 'retained deposit')}`,
+          amount: x.amount,
+          pending: false,
+          ...(await rentRate(p, x.date, linked)),
+          depositId: id,
+          updatedAt: stamp,
+        };
+      changes.push(normalizeMoney('tx', tx));
+      x.txId = tx.id;
+    }
+    fixed.set(id, x);
+  }
+  return { tenants: after.map(t => ({ ...t, deposits: (t.deposits || []).map(x => fixed.get(x.id) || x) })), changes };
+}
+/** Kiracıları depozito kayıtlarıyla birlikte tek işlemde yaz */
+async function depositCommit(p, before, after) {
+  const r = await depositEntries(p, before, after);
+  await propertyCommit({ ...p, leases: leaseData(p).leases, tenants: r.tenants }, r.changes);
+  if (r.changes.some(t => t.deleted)) await purgeOrphanDocs();
+  if (r.changes.some(t => !t.deleted && !t.rate)) Rates.later();
+  if (r.changes.length) FX.schedule();
+  return r;
+}
 async function depositUpdate(p, tenantId, fn) {
   const fresh = propById(p.id),
     d = leaseData(fresh),
@@ -1420,9 +1489,36 @@ async function depositUpdate(p, tenantId, fn) {
   if (!t) throw Error(L('Kiracı bulunamadı.', 'Tenant not found.'));
   const next = fn(t.deposits || []);
   depositBalances(next);
-  const tenant = { ...t, deposits: next };
-  await save('props', { ...fresh, leases: d.leases, tenants: d.tenants.map(x => (x.id === t.id ? tenant : x)) });
-  return tenant;
+  const r = await depositCommit(fresh, d.tenants, d.tenants.map(x => (x.id === t.id ? { ...t, deposits: next } : x)));
+  return r.tenants.find(x => x.id === t.id);
+}
+/** Kiracı profilindeki satırlar: tür, tutar, ne zaman alındı, şimdi nerede */
+function depositStatus(p, t) {
+  const today = todayISO(p),
+    mine = leasesOf(p).filter(c => c.tenantId === t.id),
+    gone = mine.length > 0 && !mine.some(c => leaseEnd(c) >= today);
+  return Object.keys(DEPOSIT_TYPES)
+    .map(type => {
+      const rows = (t.deposits || []).filter(x => depType(x) === type).sort((a, b) => a.date.localeCompare(b.date)),
+        got = rows.filter(x => x.kind === 'received' && !x.planned),
+        wait = rows.filter(x => x.planned);
+      if (!rows.length) return null;
+      const sum = k => Money.sum(rows.filter(x => x.kind === k && !x.planned), x => x.amount),
+        held = Money.sum(rows, depSigned),
+        back = sum('returned'),
+        kept = sum('retained'),
+        lastOut = rows.filter(x => x.kind !== 'received').at(-1),
+        m = a => fmtMoney(a, p.currency),
+        text = [
+          got.length ? L(`${monthLabel(got[0].date.slice(0, 7))} ayında alındı`, `received ${monthLabel(got[0].date.slice(0, 7))}`) : '',
+          wait.length ? L(`${wait.length} taksit bekleniyor`, `${wait.length} instalments pending`) : '',
+          back > 0.004 ? L(`${m(back)} iade edildi (${fmtDate(lastOut.date)})`, `${m(back)} returned (${fmtDate(lastOut.date)})`) : '',
+          kept > 0.004 ? (type === 'last' ? L(`${m(kept)} kiraya sayıldı`, `${m(kept)} counted as rent`) : L(`${m(kept)} alıkondu`, `${m(kept)} retained`)) : '',
+          held > 0.004 ? (type === 'last' ? L('henüz kiraya sayılmadı', 'not used yet') : L('iadesi yapılmadı', 'not returned')) : '',
+        ].filter(Boolean);
+      return { type, label: depTypeShort({ type }), amount: got.length ? sum('received') : Money.sum(wait, x => x.amount), held, text: text.join(' · '), late: gone && held > 0.004 };
+    })
+    .filter(Boolean);
 }
 /** Planlı taksiti "Alındı" yap: bugünün tarihiyle (taksit tarihi geçmişse de bugün). */
 async function depositReceive(p, tenantId, depId) {
@@ -1435,10 +1531,7 @@ async function depositDelete(p, tenantId, depId) {
   const t = leaseData(propById(p.id)).tenants.find(x => x.id === tenantId),
     x = (t?.deposits || []).find(y => y.id === depId);
   if (!x) return;
-  const tenant = await depositUpdate(p, tenantId, rows => rows.filter(y => y.id !== depId));
-  const linked = x.txId && D.tx.find(y => y.id === x.txId);
-  if (linked) await softDelete('tx', { ...linked });
-  return tenant;
+  return depositUpdate(p, tenantId, rows => rows.filter(y => y.id !== depId));
 }
 function depositRowHTML({ p, t, x }, showTenant) {
   const today = todayISO(),
@@ -1453,7 +1546,7 @@ function depositRowHTML({ p, t, x }, showTenant) {
     (x.plannedDate && x.plannedDate !== x.date ? ' · ' + L('planlanan', 'planned') + ' ' + fmtDate(x.plannedDate) : '') +
     '</small> ' +
     (late ? '<span class="tag warn">' + L('gecikti', 'late') + '</span> ' : x.planned ? '<span class="tag">' + L('bekleyen', 'pending') + '</span> ' : '') +
-    (tx ? '<span class="tag in">' + L('gelire yazıldı', 'recorded as income') + '</span> ' : '') +
+    (tx ? (tx.type === 'in' ? '<span class="tag in">' + L('gelire yazıldı', 'recorded as income') + '</span> ' : '<span class="tag">' + L('gidere yazıldı', 'recorded as expense') + '</span> ') : '') +
     '<div class="row" style="gap:6px;margin-top:4px">' +
     '<button class="btn small" data-depcal="' + esc(t.id) + '|' + esc(x.id) + '">📅</button>' +
     (x.planned ? '<button class="btn small primary" data-deprecv="' + esc(t.id) + '|' + esc(x.id) + '">' + L('Alındı', 'Received') + '</button>' : '') +
@@ -1500,7 +1593,7 @@ function bindDepositRows(p, root, after) {
         const [tid, id] = b.dataset.depdel.split('|');
         const x = (leaseData(propById(p.id)).tenants.find(t => t.id === tid)?.deposits || []).find(y => y.id === id);
         if (!x) return;
-        if (!confirm(x.txId ? L('Hareket ve ona bağlı gelir kaydı silinsin mi?', 'Delete movement and its income entry?') : L('Hareket silinsin mi?', 'Delete movement?'))) return;
+        if (!confirm(x.txId ? L('Hareket ve ona bağlı gelir/gider kaydı silinsin mi?', 'Delete movement and its linked entry?') : L('Hareket silinsin mi?', 'Delete movement?'))) return;
         try {
           await depositDelete(p, tid, id);
           after(tid);
@@ -1565,13 +1658,8 @@ function tenantDeposits(p, t, editId = '') {
       field('depositCount', 'Taksit sayısı (ayda bir)|Instalments (monthly)', '1', 'int').replace('<label class="fld">', '<label class="fld" id="depInstBox">') +
       field('depositNote', 'Not|Note', old?.note || '', 'text') +
       '<label class="checks" id="depPlanBox"><label><input type="checkbox" id="ml_depositPlanned" ' + (old?.planned ? 'checked' : '') + '> ' + L('Henüz alınmadı (planlı)', 'Not received yet (planned)') + '</label></label>' +
-      '<label class="checks" id="depIncomeBox" hidden><label><input type="checkbox" id="ml_depositIncome" ' + (old?.txId ? 'checked' : '') + '> ' + L('Gelire de yaz (kira geliri olarak)', 'Also record as income (rental income)') + '</label></label>' +
-      '<p class="small muted">' +
-      L(
-        'Depozito gelir değildir, toplamlara girmez. Alıkonulan kısmı gelir saymak için "Gelire de yaz"ı işaretle.',
-        'Deposits are not income and stay out of totals. Tick "Also record as income" for a retained amount.',
-      ) +
-      '</p><div class="row formfoot">' + mb('exit', old ? 'Vazgeç|Cancel' : 'Kapat|Close') + mb('depositAdd', old ? 'Kaydet|Save' : 'Ekle|Add', 'primary') + '</div></div>' +
+      '<label class="checks" id="depIncomeBox" hidden><label><input type="checkbox" id="ml_depositIncome" ' + (!old || old.kind !== 'retained' || old.txId ? 'checked' : '') + '> ' + L('Gelire de yaz (kira geliri olarak)', 'Also record as income (rental income)') + '</label></label>' +
+      '<p class="small muted" id="depWhy"></p><div class="row formfoot">' + mb('exit', old ? 'Vazgeç|Cancel' : 'Kapat|Close') + mb('depositAdd', old ? 'Kaydet|Save' : 'Ekle|Add', 'primary') + '</div></div>' +
       (old ? '' : '<div id="depRows">' + rows.map(x => depositRowHTML({ p, t, x }, false)).join('') + '</div>'),
     root => {
       const today = todayISO(p);
@@ -1579,17 +1667,37 @@ function tenantDeposits(p, t, editId = '') {
         const k = mv('depositKind');
         $('#depInstBox').hidden = k !== 'received' || !!old;
         $('#depPlanBox').hidden = k !== 'received';
-        $('#depIncomeBox').hidden = k !== 'retained';
+        const last = mv('depositType') === 'last';
+        $('#depIncomeBox').hidden = k !== 'retained' || last;
+        $('#depWhy').textContent = last
+          ? {
+              received: L('Peşin alınan son ay kirası gelirdir, alındığı gün gelire yazılır.', 'Prepaid last month’s rent is income on the day you receive it.'),
+              returned: L('Alındığında gelir yazılmıştı; iade gider olarak yazılır.', 'It was income when received, so returning it is recorded as an expense.'),
+              retained: L('Kiraya sayılınca yeni gelir yazılmaz, zaten alındığı gün yazıldı. Ayı kapatmak için o ayın kirasında "Yatmadı › Depozitoya sayıldı" seç.', 'No new income: it was recorded when received. To settle the month, open that rent and pick "Not paid › Counted from the deposit".'),
+            }[k]
+          : k === 'retained'
+            ? L('Alıkonulan emanet artık bizim paramızdır; gelire yazılır.', 'A retained deposit becomes ours and is recorded as income.')
+            : L('Emanet paradır: alınması gelir, iadesi gider değildir.', 'Held money: receiving it is not income, returning it is not an expense.');
       };
       let own = !!old;
       ['depositDate', 'depositAmount'].forEach(k => ml(k).addEventListener('input', () => (own = true)));
+      ml('depositType').onchange = () => {
+        sync();
+        if (!own && mv('depositKind') !== 'received') ml('depositAmount').value = bal[mv('depositType')] > 0.004 ? txt(bal[mv('depositType')]) : '';
+      };
       ml('depositKind').onchange = () => {
         sync();
+        // Elimizde tek tür varsa onu seç
+        const have = Object.keys(bal).filter(k => bal[k] > 0.004);
+        if (!old && mv('depositKind') !== 'received' && have.length && !have.includes(mv('depositType'))) {
+          ml('depositType').value = have[0];
+          sync();
+        }
         // İade / alıkoyma: kalan bakiye ve kontratın bitişi hazır gelir
         if (own) return;
         const out = mv('depositKind') !== 'received',
           end = lastLease && leaseEnd(lastLease) !== '9999-12-31' ? leaseEnd(lastLease) : today;
-        ml('depositAmount').value = out && total > 0.004 ? txt(total) : '';
+        ml('depositAmount').value = out && bal[mv('depositType')] > 0.004 ? txt(bal[mv('depositType')]) : '';
         ml('depositDate').value = out ? [end, today].sort()[0] : today;
       };
       sync();
@@ -1621,7 +1729,7 @@ function tenantDeposits(p, t, editId = '') {
           note = mv('depositNote').trim(),
           count = kind === 'received' && !old ? Math.max(1, Math.min(36, parseInt(mv('depositCount'), 10) || 1)) : 1,
           plannedAll = kind === 'received' && ml('depositPlanned').checked,
-          income = kind === 'retained' && ml('depositIncome').checked;
+          income = kind === 'retained' && type !== 'last' && ml('depositIncome').checked;
         if (!Mortgage.valid(date) || !(amount > 0) || !Number.isFinite(amount))
           throw Error(L('Tarih ve tutarı kontrol edin.', 'Check date and amount.'));
         if (kind !== 'received' && date > today)
@@ -1632,7 +1740,7 @@ function tenantDeposits(p, t, editId = '') {
         for (let i = 0; i < count; i++) {
           const d = i ? addMonthsISO(date, i) : date,
             a = (i === count - 1 ? cents - each * (count - 1) : each) / 100,
-            { planned: _p, txId: _t, ...base } = old || {};
+            { planned: _p, ...base } = old || {};
           adds.push({
             ...base,
             id: old?.id || uid(),
@@ -1640,39 +1748,19 @@ function tenantDeposits(p, t, editId = '') {
             amount: a,
             kind,
             type,
+            _inc: income,
             note: count > 1 ? (note ? note + ' · ' : '') + (i + 1) + '/' + count : note,
             ...(kind === 'received' && (plannedAll || d > today) ? { planned: true } : {}),
           });
         }
-        const next = list => [...list.filter(x => x.id !== old?.id), ...adds];
-        // Gelir kaydından önce bakiyeyi sına: hata olursa yarım kayıt kalmasın
-        depositBalances(next(leaseData(propById(p.id)).tenants.find(x => x.id === t.id)?.deposits || []));
-        const linked = old?.txId ? D.tx.find(x => x.id === old.txId) : null;
-        if (linked) await guardEntries([linked]);
-        if (income) {
-          const r = linked && linked.date === date && linked.rate ? { rate: linked.rate, source: linked.rateSource, rateDate: linked.rateDate } : await Rates.get(p.currency, date),
-            tx = {
-              ...(linked || {}),
-              id: linked?.id || uid(),
-              type: 'in',
-              propertyId: p.id,
-              currency: p.currency,
-              date,
-              category: 'Diğer kira geliri',
-              desc: t.name + ' · ' + L('alıkonulan depozito', 'retained deposit'),
-              amount,
-              rate: r ? r.rate : null,
-              rateSource: r ? r.source : '',
-              rateDate: r ? r.rateDate : '',
-              depositId: adds[0].id,
-              createdBy: linked?.createdBy || who(),
-            };
-          await guardEntries([tx]);
-          await save('tx', tx);
-          adds[0].txId = tx.id;
-        }
+        // Alınan depozitonun türü değişince (tek girişse) iadesi ve alıkoyması da aynı türe geçer
+        const from = old && old.kind === 'received' && kind === 'received' && depType(old) !== type ? depType(old) : '',
+          next = list => {
+            const rest = list.filter(x => x.id !== old?.id),
+              move = from && !rest.some(x => x.kind === 'received' && depType(x) === from);
+            return [...(move ? rest.map(x => (depType(x) === from ? { ...x, type } : x)) : rest), ...adds];
+          };
         const tenant = await depositUpdate(p, t.id, next);
-        if (linked && !income) await softDelete('tx', { ...linked });
         toast(old ? L('Depozito hareketi düzeltildi', 'Deposit movement updated') : L('Depozito hareketi eklendi', 'Deposit movement added'));
         tenantDeposits(p, tenant);
       };
@@ -1687,7 +1775,7 @@ function depositMonthHTML(p, k) {
     .sort((a, b) => a.x.date.localeCompare(b.x.date));
   if (!items.length) return '';
   return (
-    '<div class="section-title">' + L('Depozito', 'Deposit') + ' <span class="muted small">· ' + L('gelire dahil değil', 'not income') + '</span></div><div class="card" id="depMonth">' +
+    '<div class="section-title">' + L('Depozito', 'Deposit') + (items.some(i => i.x.txId) ? '' : ' <span class="muted small">· ' + L('gelire dahil değil', 'not income') + '</span>') + '</div><div class="card" id="depMonth">' +
     items.map(i => depositRowHTML(i, true)).join('') +
     '</div>'
   );
@@ -1966,6 +2054,7 @@ function validatePropertyHistory(p, bad) {
   )
     bad(L('notlar', 'notes'));
   if (p.gaps !== undefined && (!arr(p.gaps, 1000) || p.gaps.some(g => !g || !Mortgage.valid(g.from) || !txt(g.note)))) bad(L('boş gün notu', 'vacancy note'));
+  validateMarket(p, bad);
   if (p.leases !== undefined) {
     const badLease = c =>
           !c ||

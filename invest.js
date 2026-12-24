@@ -27,6 +27,8 @@ const ExtraData = {
   gold: null, // {fetched, pts:[[date, usdPerOz]], src:{...}, error}
   manual: null, // {updatedAt, cpi:{TR:{y:pct}}, gold:{'YYYY-MM': usd}}
   async load() {
+    await Infl.load();
+    await Market.load();
     if (this.manual) return;
     const c = (await DB.get('meta', 'cpi')) || {};
     this.cpi = this.withBase(c.wb ? c : { id: 'cpi' });
@@ -56,7 +58,7 @@ const ExtraData = {
     if (!force && this._tried === todayISO()) return;
     this._tried = todayISO();
     const today = todayISO(),
-      jobs = [];
+      jobs = [Infl.refresh(force), Market.refresh(force)];
     if (force || this.cpi.fetched !== today) jobs.push(this.fetchCPI());
     if (force || this.gold.fetched !== today) jobs.push(this.fetchGold());
     await Promise.all(jobs);
@@ -147,6 +149,7 @@ const ExtraData = {
   },
   /** Fiyat düzeyi (2000-01-01 = 1); yıl içinde eşit dağıtılır */
   cpiLevel(country, date) {
+    if (Infl.st) return Infl.level(Object.keys(CUR_COUNTRY).find(c => CUR_COUNTRY[c] === country), date);
     const y = +date.slice(0, 4),
       start = Date.UTC(y, 0, 1),
       frac = (Date.parse(date + 'T00:00:00Z') - start) / (Date.UTC(y + 1, 0, 1) - start);
@@ -529,14 +532,7 @@ function invDataNotes(zs, o) {
     );
   if (miss) notes.push(L(`${miss} kayıtta kur ya da altın fiyatı eksik; hesaba katılmadı (internet gelince tamamlanır).`, `${miss} entries lack a rate or gold price and are left out (filled when online).`));
   if (o.infl && o.unit !== 'XAU') {
-    const c = CUR_COUNTRY[o.unit],
-      est = ExtraData.cpi?.est?.[c] || [];
-    notes.push(
-      L(
-        `Enflasyon: ${c} TÜFE (yıllık ortalama${est.length ? `; ${est.join(', ')} tahmin` : ''}). Ayarlar'dan düzeltilebilir.`,
-        `Inflation: ${c} CPI (annual average${est.length ? `; ${est.join(', ')} estimates` : ''}). Editable in Settings.`,
-      ),
-    );
+    notes.push(L(`Enflasyon: ${Infl.names(o.unit, 'past') || 'TÜİK'}, son 12 ay ${pctTxt(Infl.mean(o.unit, 1))}. Ayarlar › Enflasyon ve kur'dan değiştirilir.`, `Inflation: ${Infl.names(o.unit, 'past') || 'TurkStat'}, last 12 months ${pctTxt(Infl.mean(o.unit, 1))}. Change it in Settings › Inflation and rates.`));
   }
   if (o.unit === 'XAU') {
     const g = ExtraData.goldLast();
@@ -559,7 +555,7 @@ async function invPrepare() {
         if (r) invRateMap.set(d, { d: r.d, USD: r.USD, TRY: r.TRY });
       }),
     );
-  if (ExtraData._tried !== todayISO()) ExtraData.refresh().then(() => (['yatirim', 'amort'].includes(S.view) ? render() : 0));
+  if (ExtraData._tried !== todayISO()) ExtraData.refresh().then(() => (['yatirim', 'amort'].includes(S.view) && !$('#pjBox')?.contains(document.activeElement) ? render() : 0));
   return invRates.r;
 }
 /** Alttaki "Yatırım" sekmesi: evlerin karşılaştırması ve toplamlar */
@@ -608,14 +604,20 @@ function viewAmort() {
     S.view = 'yatirim';
     return render();
   }
-  const v = $('#view');
-  v.innerHTML = `<div class="prop-head"><button class="back-btn" id="amBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>${esc(p.name)} · ${L('Amortisman', 'Payback')}</h2>${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  const v = $('#view'),
+    land = useOf(p) === 'land',
+    years = !land && store('amView') === 'years';
+  v.innerHTML = `<div class="prop-head"><button class="back-btn" id="amBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>${esc(p.name)} · ${L('Amortisman', 'Payback')}</h2><div class="seg inv-seg two" id="amMode"><button type="button" data-am="all" class="${years ? '' : 'on'}">${L('Genel', 'Overall')}</button><button type="button" data-am="years" class="${years ? 'on' : ''}">${L('Yıllar', 'Years')}</button></div>${years ? '' : invControlsHTML()}<div id="pjBox"></div><div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  $$('#amMode button').forEach(b => (b.onclick = () => (store('amView', b.dataset.am), render())));
   $('#amBack').onclick = () => (history.state?.app && history.state.depth > 1 ? history.back() : ((S.view = 'yatirim'), (S.propOpen = null), render()));
-  bindInvControls();
-  invPrepare().then(R => {
-    if (S.view !== 'amort') return;
+  if (land) $('#amMode').remove();
+  if (!years) bindInvControls();
+  invPrepare().then(async R => {
+    await Market.prepareFX(p);
+    if (S.view !== 'amort' || !$('#invBody') || propById(S.propOpen || S.propId)?.id !== p.id) return;
+    if (years) return yearsView(p, $('#invBody'), invCalc(p, yrUnit(), { ...invPrefs(), infl: false, value: false }, R));
     const o = invPrefs(),
-      z = invCalc(p, o.unit, o, R),
+      z = (x => (useOf(p) === 'land' ? x : { ...x, payback: pjAmPayback(p, x, o, R) }))(invCalc(p, o.unit, o, R)),
       all = INV_UNITS.map(u => (u === o.unit ? z : invCalc(p, u, { ...o, infl: u === 'XAU' ? false : o.infl }, R))),
       gap = z.gotTotal - z.outTotal,
       pb =
@@ -624,8 +626,9 @@ function viewAmort() {
           : z.payback
             ? L('Tahmini başa baş: ', 'Est. break-even: ') + z.payback.slice(0, 4)
             : z.net12 <= 0 && z.outTotal
-              ? L('Son 12 ayda net gelir yok; tahmin yapılamıyor', 'No net income in the last 12 months')
+              ? L('Net gelir yok; tahmin yapılamıyor', 'No net income; cannot estimate')
               : '';
+    if (useOf(p) !== 'land') pjAmCard(p, $('#pjBox'), z, o, R);
     if (z.count && z.missing === z.count) {
       const why =
         o.infl && ExtraData.cpiFactor(CUR_COUNTRY[o.unit], todayISO(p)) == null
@@ -651,78 +654,79 @@ function viewAmort() {
       <div class="section-title">${L('Birikimli', 'Cumulative')}</div><div class="card">${cumulativeSVG(z)}</div>
       <div class="section-title">${L('Para nereye gitti', 'Where the money went')}</div><div class="card">${breakdownHTML(z) || `<p class="small muted">${L('Gider kaydı yok.', 'No spending recorded.')}</p>`}</div>
       <div class="section-title">${L('Dört birimde dönüş', 'Return in four units')}</div><div class="card">${unitsHTML(all)}<p class="small muted">${L('Çizgi %100: başa baş. Her birim kendi gününün kuruyla hesaplanır.', 'Line = 100% (break-even). Each unit uses that day’s rate.')}</p></div>
-      <div class="section-title">${L('Yıllara göre', 'By year')}</div><div class="card">${yearlySVG(z) || `<p class="small muted">—</p>`}</div>
+      ${shelterHTML(p, z, o.unit)}${fundsCardHTML(p, z, o.unit, R)}
       ${z.loans.length ? `<div class="section-title">${L('Kredi', 'Loan')}</div><div class="card">${loanFillHTML(p, z)}</div>` : ''}
       ${invDataNotes([z], o)}
       <p class="small muted">${L('Elimizden çıkan: alış ödemeleri, alış masrafları, giderler ve ödenen taksitler (her biri kendi gününün kuruyla) + bugün kapatırsak kalan anapara (bugünün kuruyla). Elimize geçen: gelirler, isteğe bağlı bugünkü değer (bugünün kuruyla).', 'Spent: purchase payments, purchase costs, expenses and loan repayments (each at its day’s rate) + remaining principal if closed today (today’s rate). Received: income, optionally the current value (today’s rate).')}</p>`;
   });
 }
 
-/* ---------- Ayarlar: enflasyon ve altın ---------- */
-function extraDataCardHTML() {
+/* ---------- Ayarlar: yıllık tablo ve altın ---------- */
+function cpiTableHTML(co) {
   const c = ExtraData.cpi || {},
-    g = ExtraData.gold || {},
-    last = ExtraData.goldLast(),
     years = [];
   for (let y = INV_FIRST_YEAR; y <= +todayISO().slice(0, 4) + 1; y++) years.push(y);
-  const cell = (co, y) => {
-    const man = ExtraData.manual?.cpi?.[co]?.[y],
-      imf = c.imf?.[co]?.[y],
-      est = (c.est?.[co] || []).includes(y);
-    return `<td><input class="inp cpi-in" data-c="${co}" data-y="${y}" inputmode="decimal" value="${Number.isFinite(man) ? esc(String(man).replace('.', ',')) : ''}" placeholder="${Number.isFinite(imf) ? esc(String(imf).replace('.', ',')) + (est ? '*' : '') : '—'}"></td>`;
+  return `<p class="small muted">${L('Bir yılın toplamını kendin vermek istersen yaz; o yıl için yukarıdaki kaynakların yerine geçer. Gri: hazır tablo (* tahmin).', 'Type a yearly figure to replace the sources above for that year. Grey: built-in table (* estimate).')}</p>
+  <div class="cpi-wrap"><table class="cpi-table"><tbody>${years
+    .map(y => {
+      const man = ExtraData.manual?.cpi?.[co]?.[y],
+        imf = c.imf?.[co]?.[y];
+      return `<tr><th>${y}</th><td><input class="inp cpi-in" data-c="${co}" data-y="${y}" inputmode="decimal" value="${Number.isFinite(man) ? inTxt(man) : ''}" placeholder="${Number.isFinite(imf) ? inTxt(imf) + ((c.est?.[co] || []).includes(y) ? '*' : '') : '—'}"></td></tr>`;
+    })
+    .join('')}</tbody></table></div><button class="btn" type="button" id="cpiSave">${L('Yıllık tabloyu kaydet', 'Save yearly table')}</button>`;
+}
+function bindCpiTable(box, redraw) {
+  $('#cpiSave', box).onclick = async () => {
+    const m = {};
+    let co = '';
+    for (const i of $$('.cpi-in', box)) {
+      co = i.dataset.c;
+      const v = i.value.trim();
+      if (!v) continue;
+      const n = parseAmount(v);
+      if (!Number.isFinite(n) || n < -50 || n > 1000) return toast(L(`${i.dataset.y}: geçersiz oran`, `${i.dataset.y}: invalid rate`));
+      m[i.dataset.y] = n;
+    }
+    ExtraData.manual.cpi = { ...ExtraData.manual.cpi, [co]: m };
+    Infl._c.clear();
+    await ExtraData.saveManual();
+    toast(L('Kaydedildi', 'Saved'));
+    redraw();
   };
-  return `<p class="small" style="margin-top:0">${L('Amortisman ekranı için. Enflasyon tablosu uygulamanın içinde gelir (yıllık ortalama TÜFE, %; Dünya Bankası ve IMF), yeni yıllar internetten tamamlanır; altın freegoldapi (2013–2021 aylık) ve xaus\'tan (son 5 yıl günlük) gelir. Gri değerler hazır tablonun; kutuya yazarsan seninki kullanılır (* = tahmin).', 'For the payback screen. Inflation comes built in (annual average CPI, %; World Bank and IMF) and new years are filled online; gold from freegoldapi (monthly 2013–2021) and xaus (daily, last 5 years). Grey values are built in; type to override (* = estimate).')}</p>
-  <div class="cpi-wrap"><table class="cpi-table"><thead><tr><th>${L('Yıl', 'Year')}</th><th>TR</th><th>US</th><th>AU</th></tr></thead><tbody>${years
-    .map(y => `<tr><th>${y}</th>${['TR', 'US', 'AU'].map(co => cell(co, y)).join('')}</tr>`)
-    .join('')}</tbody></table></div>
-  <div class="kv small" style="margin-top:8px"><span class="k">${L('Enflasyon', 'Inflation')}</span><span>${c.fetched ? fmtDate(c.fetched) : '—'}${c.error ? ` <span class="late">${esc(c.error)}</span>` : ''}</span>
-  <span class="k">${L('Altın', 'Gold')}</span><span>${last ? `${fmtDate(last[0])} · ${fmtNum(Math.round(last[1]))} $/ons` : '—'}${g.src?.xaus?.first ? ` · ${L('günlük', 'daily')} ${fmtDate(g.src.xaus.first)}–` : ''}${g.error ? ` <span class="late">${esc(g.error)}</span>` : ''}</span></div>
+}
+function goldCardHTML() {
+  const g = ExtraData.gold || {},
+    last = ExtraData.goldLast();
+  return `<p class="small">${L('Altın fiyatı freegoldapi (2013–2021 aylık) ve xaus’tan (son 5 yıl günlük) gelir.', 'Gold prices come from freegoldapi (monthly 2013–2021) and xaus (daily, last 5 years).')}</p>
+  ${ms('Son fiyat|Latest price', last ? `${fmtNum(Math.round(last[1]))} $/ons · ${fmtDate(last[0])}` : '—')}${g.error ? `<p class="small late">${esc(g.error)}</p>` : ''}
   <label class="fld" style="margin-top:8px"><span>${L('Altın fiyatı elle (ay ve USD/ons) — eksik aylar için', 'Gold price override (month and USD/oz) — for missing months')}</span><div class="row"><input class="inp" id="goldMonth" type="month"><input class="inp" id="goldPrice" inputmode="decimal" placeholder="USD/ons"><button class="btn small" id="goldAdd">${L('Ekle', 'Add')}</button></div></label>
   <div class="small muted" id="goldList">${Object.entries(ExtraData.manual?.gold || {})
     .sort()
     .map(([k, p]) => `${esc(k)}: ${fmtNum(p)} $ <button class="link" data-golddel="${esc(k)}">×</button>`)
     .join(' · ')}</div>
-  <div class="row" style="margin-top:8px"><button class="btn" id="cpiSave">${L('Elle girilenleri kaydet', 'Save overrides')}</button><button class="btn" id="extraRefresh">${L('Verileri yenile', 'Refresh data')}</button></div>`;
+  <div class="row" style="margin-top:8px"><button class="btn" id="extraRefresh">${L('Verileri yenile', 'Refresh data')}</button></div>`;
 }
-function bindExtraDataCard() {
-  const box = $('#extraCard');
-  if (!box) return;
-  $('#cpiSave', box).onclick = async () => {
-    const m = { TR: {}, US: {}, AU: {} };
-    for (const i of $$('.cpi-in', box)) {
-      const v = i.value.trim();
-      if (!v) continue;
-      const n = parseAmount(v);
-      if (!Number.isFinite(n) || n < -50 || n > 1000) return toast(L(`${i.dataset.c} ${i.dataset.y}: geçersiz oran`, `${i.dataset.c} ${i.dataset.y}: invalid rate`));
-      m[i.dataset.c][i.dataset.y] = n;
-    }
-    ExtraData.manual.cpi = m;
-    await ExtraData.saveManual();
-    toast(L('Kaydedildi', 'Saved'));
-  };
+function bindGoldCard(box, redraw) {
   $('#goldAdd', box).onclick = async () => {
     const k = $('#goldMonth', box).value,
       p = parseAmount($('#goldPrice', box).value);
     if (!/^\d{4}-\d{2}$/.test(k) || !(p > 0)) return toast(L('Ay ve fiyatı kontrol et.', 'Check month and price.'));
     ExtraData.manual.gold = { ...(ExtraData.manual.gold || {}), [k]: p };
     await ExtraData.saveManual();
-    $('#extraCard').innerHTML = extraDataCardHTML();
-    bindExtraDataCard();
+    redraw();
   };
   $$('[data-golddel]', box).forEach(
     b =>
       (b.onclick = async () => {
         delete ExtraData.manual.gold[b.dataset.golddel];
         await ExtraData.saveManual();
-        $('#extraCard').innerHTML = extraDataCardHTML();
-        bindExtraDataCard();
+        redraw();
       }),
   );
   $('#extraRefresh', box).onclick = async e => {
     e.currentTarget.disabled = true;
     await ExtraData.refresh(true);
-    $('#extraCard').innerHTML = extraDataCardHTML();
-    bindExtraDataCard();
-    toast(ExtraData.cpi.error || ExtraData.gold.error || L('Veriler güncellendi', 'Data updated'));
+    redraw();
+    toast(ExtraData.gold.error || L('Veriler güncellendi', 'Data updated'));
   };
 }

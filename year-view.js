@@ -21,6 +21,12 @@ function vacancyOf(p, period = S.period) {
   let cur = start;
   const push = (a, b, open) => {
     if (a > b) return;
+    const st = staysOf(p).find(x => x.from <= b && (x.to || '9999-12-31') >= a);
+    if (st) {
+      push(a, addDays(st.from, -1), open);
+      if (st.to) push(addDays(st.to, 1), b, open);
+      return;
+    }
     const days = daysBetween(a, b) + 1,
       prev = leases.filter(c => c.from <= a).at(-1),
       next = leases.find(c => c.from > a),
@@ -234,7 +240,7 @@ function bindNoticeGroups(list) {
   $$('[data-actok]').forEach(
     b =>
       (b.onclick = async () => {
-        const g = arr[+b.dataset.actok].filter((_, j) => $(`[data-act="${b.dataset.actok}|${j}"]`).checked);
+        const g = arr[+b.dataset.actok].filter((_, j) => $(`[data-act="${b.dataset.actok}|${j}"]`)?.checked);
         if (!g.length) return toast(L('İşaretli satır yok.', 'Nothing ticked.'));
         b.disabled = true;
         b.textContent = L('Kaydediliyor…', 'Saving…');

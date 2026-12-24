@@ -7,6 +7,7 @@ I18N.add({
   'Kira Defteri': 'Property Ledger',
   Özet: 'Summary',
   Kayıtlar: 'Records',
+  Yatırım: 'Invest',
   Hatırlatma: 'Reminders',
   Hatırlatmalar: 'Reminders',
   Vergi: 'Tax',

@@ -93,7 +93,7 @@ function depositLeaseId(p, t, x) {
 }
 function leaseDeposit(p, c) {
   const t = leaseData(p).tenants.find(x => x.id === c.tenantId);
-  if (!t) return { own: 0, carried: 0, total: 0, planned: 0, rows: [], returned: 0, retained: 0, outDate: '' };
+  if (!t) return { last: 0, own: 0, carried: 0, total: 0, planned: 0, rows: [], returned: 0, retained: 0, outDate: '' };
   const mine = leasesOf(p).filter(x => x.tenantId === t.id && x.from <= c.from).map(x => x.id),
     rows = (t.deposits || []).map(x => ({ ...x, _l: depositLeaseId(p, t, x) })),
     own = rows.filter(x => x._l === c.id),
@@ -103,6 +103,8 @@ function leaseDeposit(p, c) {
     own: Money.sum(own, depSigned),
     carried,
     total: Money.add(Money.sum(own, depSigned), carried),
+    /** Toplamın içindeki peşin alınmış son ay kirası */
+    last: Money.sum(rows.filter(x => (x._l === c.id || mine.includes(x._l)) && depType(x) === 'last'), depSigned),
     planned: own.filter(x => x.planned).length,
     rows: own,
     /** Bu sözleşmede geri verilen / alıkonulan */
@@ -322,7 +324,7 @@ function leaseView() {
     const t = tenants.find(x => x.id === c.tenantId),
       st = leaseState(p, c, today),
       occ = leaseOccurrences(p, c),
-      paid = occ.filter(x => occTx(x.r, x.key).some(y => !y.pending)).length,
+      paid = occ.filter(x => occTx(x.r, x.key).some(y => !y.pending) || rentStatus(p, c, x, today).st === 'paid').length,
       overdue = occ.filter(x => !x.taken && x.dueDate <= today),
       extra = leaseExtras(p, c),
       marks = occ.map(x => rentMark(p, c, x.key)).filter(Boolean),
@@ -340,6 +342,7 @@ function leaseView() {
         : dep.carried > 0.004
           ? fmtMoney(dep.total, p.currency) + (dep.own > 0.004 ? ` (${fmtMoney(dep.carried, p.currency)} ${L('önceki kontrattan', 'from the previous lease')} + ${fmtMoney(dep.own, p.currency)} ${L('ek', 'extra')})` : ` (${L('önceki kontrattan', 'from the previous lease')})`)
           : fmtMoney(dep.total, p.currency) + (dep.planned ? ` · ${dep.planned} ${L('bekleyen taksit', 'pending')}` : '');
+    if (depText && dep.last > 0.004) depText += ` · ${dep.total - dep.last > 0.004 ? L(`${fmtMoney(dep.last, p.currency)} son ay kirası`, `${fmtMoney(dep.last, p.currency)} is last month’s rent`) : L('son ay kirası', 'last month’s rent')}`;
     const depOut = [
       dep.returned ? `${fmtMoney(dep.returned, p.currency)} ${L('iade edildi', 'returned')}` : '',
       dep.retained ? `${fmtMoney(dep.retained, p.currency)} ${L('alıkondu', 'retained')}` : '',
@@ -364,7 +367,7 @@ function leaseView() {
   let year = '';
   $('#view').innerHTML =
     sectionHead(p, L('Sözleşmeler', 'Leases')) +
-    `<button class="btn primary block" id="leaseAdd">+ ${L('Sözleşme', 'Lease')}</button>` +
+    `<div class="row nowrap lease-add"><button class="btn primary" id="leaseAdd">+ ${L('Sözleşme', 'Lease')}</button><button class="btn" id="stayAdd">+ ${L('Oturma dönemi', 'Occupancy')}</button></div>` +
     (list.length ? `<div class="seg lease-seg" id="leaseMode"><button data-lm="list" class="${tl ? '' : 'on'}">${L('Liste', 'List')}</button><button data-lm="time" class="${tl ? 'on' : ''}">${L('Zaman çizelgesi', 'Timeline')}</button></div>` : '') +
     (tl
       ? ''
@@ -377,12 +380,14 @@ function leaseView() {
             return h + card(c);
           })
           .join('')
-      : `<div class="card empty" style="margin-top:12px">${L('Henüz sözleşme yok', 'No leases yet')}</div>`);
+      : `<div class="card empty" style="margin-top:12px">${L('Henüz sözleşme yok', 'No leases yet')}</div>`) +
+    (tl ? '' : staysHTML(p));
   const by = id => leaseData(propById(p.id)).leases.find(c => c.id === id),
     ten = id => leaseData(propById(p.id)).tenants.find(t => t.id === id),
     on = (sel, key, fn) => $$(`[data-${sel}]`).forEach(b => (b.onclick = () => fn(b.dataset[key || sel])));
   $('#subBack').onclick = subBack;
   $('#leaseAdd').onclick = () => openLeaseForm(p, {});
+  bindStays(p);
   $$('[data-lm]').forEach(
     b =>
       (b.onclick = () => {
@@ -479,12 +484,15 @@ function leaseFormView() {
     signAt = old?.signedAt ? new Date(old.signedAt) : null,
     newId = old?.id || uid(),
     // Yalnız bu sözleşmeyle girilmiş tek depozito satırı buradan düzenlenir; birden fazlaysa Depozito ekranından
-    ownDep = old ? leaseDeposit(p, old).rows.filter(x => x.kind === 'received') : [],
-    depRow = ownDep.length === 1 && ownDep[0].kind === 'received' ? ownDep[0] : null,
-    depMany = ownDep.length > 1 || (ownDep.length === 1 && !depRow);
+    DEPS = [
+      { k: 'dep', d: 'depDate', type: 'security', label: 'Security depozito|Security deposit', is: x => depType(x) !== 'last' },
+      { k: 'last', d: 'lastDate', type: 'last', label: 'Son ay kirası, peşin|Last month’s rent, prepaid', is: x => depType(x) === 'last' },
+    ].map(g => {
+      const own = old ? leaseDeposit(p, old).rows.filter(x => x.kind === 'received' && g.is(x)) : [];
+      return { ...g, row: own.length === 1 ? own[0] : null, many: own.length > 1 };
+    });
   let toAuto = !old && !F.to,
-    dayAuto = !old && !src,
-    depAuto = !depRow;
+    dayAuto = !old && !src;
   $('#view').innerHTML =
     sectionHead(p, old ? L('Sözleşmeyi düzenle', 'Edit lease') : src ? L('Sözleşmeyi yenile', 'Renew lease') : L('Yeni sözleşme', 'New lease')) +
     `<div id="leasePage" class="card mlform lease-page" data-key="${F.key}">
@@ -497,7 +505,8 @@ function leaseFormView() {
     <label class="checks"><label><input type="checkbox" id="ml_prepaid" ${(old || src)?.prepaid === false ? '' : 'checked'}> ${L('Kira peşin yatıyor', 'Rent is paid in advance')}</label></label>
     <p class="small muted" id="prepaidEx"></p>
     <p class="small" id="depCarry" hidden></p>
-    ${depMany ? `<p class="small muted">${L('Bu sözleşmenin depozito hareketleri Depozito ekranından düzenlenir.', 'Deposit movements are edited on the Deposit screen.')}</p>` : `<div class="fields2">${field('dep', `Depozito (${CURS[p.currency].label})|Deposit (${CURS[p.currency].label})`, depRow ? String(depRow.amount).replace('.', I18N.lang === 'en' ? '.' : ',') : '') + field('depDate', 'Depozito tarihi|Deposit date', depRow?.date || '', 'date')}</div>`}
+    ${DEPS.map(g => (g.many ? `<p class="small muted">${mt(g.label)}: ${L('birden fazla hareket var, Depozito ekranından düzenlenir.', 'several movements; edit on the Deposit screen.')}</p>` : `<div class="fields2">${field(g.k, g.label.split('|').map(x => `${x} (${CURS[p.currency].label})`).join('|'), g.row ? String(g.row.amount).replace('.', I18N.lang === 'en' ? '.' : ',') : '') + field(g.d, 'Alındığı tarih|Received on', g.row?.date || '', 'date')}</div>`)).join('')}
+    <p class="small muted">${L('Boş bırakırsan kayıt açılmaz. Security gelir sayılmaz; son ay kirası alındığı gün gelire yazılır.', 'Leave blank for no record. Security is not income; last month’s rent is income on the day received.')}</p>
     <div class="fields2">${field('signedDate', 'İmza tarihi · isteğe bağlı|Signed on · optional', signAt ? zoneDate(signTZ, signAt) : '', 'date')}<label class="fld"><span>${L('İmza saati', 'Time')}</span><input id="ml_signedTime" class="inp" type="time" value="${signAt && old.signedTimeKnown !== false ? zoneTime(signTZ, signAt) : ''}"></label></div>
     <label class="fld"><span>${L('Kontrat dosyası · isteğe bağlı', 'Lease file · optional')}</span><input id="leaseDocs" class="inp" type="file" multiple accept="image/*,application/pdf,.heic"></label>
     <label class="fld"><span>${L('Not · isteğe bağlı', 'Note · optional')}</span><textarea class="inp" id="ml_leaseNote" rows="2" maxlength="3000" placeholder="${L('Örn. boya bize ait, 3 ay önceden haber verecek', 'E.g. we pay for painting; 3 months’ notice')}"></textarea></label>
@@ -596,8 +605,6 @@ function leaseFormView() {
       carry = $('#depCarry', root);
     carry.hidden = !(held > 0.004);
     carry.textContent = held > 0.004 ? L(`Depozito: önceki kontrattan ${fmtMoney(held, p.currency)} devrediyor.`, `Deposit: ${fmtMoney(held, p.currency)} carries over from the previous lease.`) : '';
-    const lab = ml('dep')?.closest('label').querySelector('span');
-    if (lab) lab.textContent = held > 0.004 ? L(`Ek depozito (${CURS[p.currency].label}) · varsa`, `Extra deposit (${CURS[p.currency].label}) · if any`) : L(`Depozito (${CURS[p.currency].label})`, `Deposit (${CURS[p.currency].label})`);
     // Geçmiş aylar + özet
     const x0 = ok ? rentPeriod(c, leaseFirstKey(c)) : null,
       ex = x0 ? rentPeriod({ ...c, to: '', ended: '' }, addMonthKey(x0.key, 1)) : null;
@@ -625,14 +632,14 @@ function leaseFormView() {
     const id = e.target.id;
     if (id === 'ml_to') toAuto = false;
     if (id === 'ml_day') dayAuto = false;
-    if (id === 'ml_depDate') depAuto = false;
+    for (const g of DEPS) if (id === 'ml_' + g.d) g.own = true;
     if (id === 'ml_tenantId') showTenant();
     if (id === 'ml_from' && isoOK(mv('from'))) {
       if (toAuto) ml('to').value = yearEnd(mv('from'));
       if (dayAuto) ml('day').value = +mv('from').slice(8, 10);
     }
     // Depozito yoksa tarihi de boş; tutar yazılınca kontrat başlangıcı gelir
-    if (depAuto && ml('depDate')) ml('depDate').value = num('dep') > 0 && isoOK(mv('from')) ? mv('from') : '';
+    for (const g of DEPS) if (!g.own && !g.row && ml(g.d)) ml(g.d).value = num(g.k) > 0 && isoOK(mv('from')) ? mv('from') : '';
     refresh();
   };
   root.addEventListener('input', changed);
@@ -666,10 +673,11 @@ function leaseFormView() {
       st = $('#ml_signedTime').value;
     if (sd && !isoOK(sd)) fail('İmza tarihini kontrol et.', 'Check the signing date.');
     Object.assign(c, sd ? { signedAt: zonedToDate(sd, st || '12:00', signTZ).toISOString(), signedTZ: signTZ, signedTimeKnown: !!st } : { signedAt: '', signedTZ: '' });
-    const depAmt = ml('dep') ? num('dep') : null,
-      depDate = ml('depDate') ? mv('depDate') : '';
-    if (depAmt !== null && !(depAmt >= 0)) fail('Depozito tutarını kontrol et.', 'Check the deposit.');
-    if (depAmt > 0 && !isoOK(depDate)) fail('Depozito tarihini seç.', 'Pick the deposit date.');
+    const deps = DEPS.filter(g => ml(g.k)).map(g => ({ ...g, amount: num(g.k), date: mv(g.d) }));
+    for (const g of deps) {
+      if (mv(g.k).trim() && !(g.amount >= 0)) fail('Depozito tutarını kontrol et.', 'Check the deposit.');
+      if (g.amount > 0 && !isoOK(g.date)) fail('Depozitonun alındığı tarihi seç.', 'Pick the date the deposit was received.');
+    }
     const files = [];
     for (const f of $('#leaseDocs', root).files || []) {
       await checkedDocument(f);
@@ -756,16 +764,25 @@ function leaseFormView() {
       const people = [{ id: c.tenantId, name, fields: [] }, ...extra.map(n => ({ id: uid(), name: n, fields: [] }))];
       tenants = [...tenants, { id: c.tenantId, name: joinTenantNames(people), fields: [], deposits: [], ...(extra.length ? { people } : {}) }];
     }
-    if (ml('dep'))
+    if (deps.length) {
+      const ids = new Set(deps.map(g => g.row?.id).filter(Boolean));
       tenants = tenants.map(t => {
-        if (t.id !== c.tenantId && !(depRow && t.deposits?.some(x => x.id === depRow.id))) return t;
-        const rest = (t.deposits || []).filter(x => x.id !== depRow?.id);
-        if (t.id !== c.tenantId || !(depAmt > 0)) return { ...t, deposits: rest };
-        const { _l, planned, ...base } = depRow || { id: uid(), kind: 'received', type: 'security', note: '' },
-          row = { ...base, date: depDate, amount: Money.round(depAmt), leaseId: c.id, ...((planned && depDate >= todayISO(p)) || depDate > todayISO(p) ? { planned: true } : {}) };
-        depositBalances([...rest, row]);
-        return { ...t, deposits: [...rest, row] };
+        if (t.id !== c.tenantId && !t.deposits?.some(x => ids.has(x.id))) return t;
+        const rest = (t.deposits || []).filter(x => !ids.has(x.id));
+        if (t.id !== c.tenantId) return { ...t, deposits: rest };
+        const rows = deps
+          .filter(g => g.amount > 0)
+          .map(g => {
+            const { _l, planned, ...base } = g.row || { id: uid(), kind: 'received', type: g.type, note: '' };
+            return { ...base, date: g.date, amount: Money.round(g.amount), leaseId: c.id, ...((planned && g.date >= todayISO(p)) || g.date > todayISO(p) ? { planned: true } : {}) };
+          });
+        depositBalances([...rest, ...rows]);
+        return { ...t, deposits: [...rest, ...rows] };
       });
+      const r = await depositEntries(fresh, ds.tenants, tenants);
+      tenants = r.tenants;
+      changes.push(...r.changes);
+    }
     btn.textContent = L('Kaydediliyor…', 'Saving…');
     try {
       const leases = [...ds.leases.filter(x => x.id !== c.id).map(x => closing.find(y => y.id === x.id) || x), c];
@@ -891,7 +908,6 @@ function tenantsView() {
           .sort((a, b) => lastOf(b).localeCompare(lastOf(a)))
           .map(t => {
             const mine = leases.filter(c => c.tenantId === t.id),
-              held = Money.sum(t.deposits || [], depSigned),
               live = mine.some(c => leaseState(p, c) === 'active'),
               n = docsOf(t);
             return `<div class="card tenant-card"><div class="spread"><strong>${esc(t.name)}</strong><span class="tag ${live ? 'in' : ''}">${live ? L('oturuyor', 'living here') : mine.length ? L('eski kiracı', 'former') : L('sözleşmesi yok', 'no lease')}</span></div>
@@ -903,7 +919,9 @@ function tenantsView() {
               })
               .join('')}
             ${t.note ? `<p class="small tenant-note">${esc(t.note)}</p>` : ''}
-            ${(t.deposits || []).length ? ms('Depozito (bizde)|Deposit held', fmtMoney(held, p.currency)) : ''}
+            ${depositStatus(p, t)
+              .map(x => `<button type="button" class="dep-stat${x.late ? ' late' : ''}" data-deposit="${esc(t.id)}"><span class="spread"><b>${esc(x.label)}</b><b>${fmtMoney(x.amount, p.currency)}</b></span><small>${x.late ? '⚠️ ' : ''}${esc(x.text)}</small></button>`)
+              .join('')}
             <div class="lease-actions"><button class="btn small" data-tenant="${esc(t.id)}">${L('Düzenle', 'Edit')}</button><button class="btn small" data-tdocs="${esc(t.id)}">${L('Belgeler', 'Documents')}${n ? ' · ' + n : ''}</button><button class="btn small" data-deposit="${esc(t.id)}">${L('Depozito', 'Deposit')}</button>${!mine.length ? `<button class="btn small danger" data-tenantdel="${esc(t.id)}">${L('Sil', 'Delete')}</button>` : ''}</div></div>`;
           })
           .join('')
@@ -919,11 +937,17 @@ function tenantsView() {
       (b.onclick = async () => {
         const t = ten(b.dataset.tenantdel),
           n = docsOf(t);
-        if (!(await confirmBox(L(`${t.name} silinsin mi?${n ? ` ${n} belgesi pCloud'dan da silinir.` : ''}${t.deposits?.length ? ' Depozito hareketleri de silinir.' : ''}`, `Delete ${t.name}?${n ? ` ${n} documents are deleted from pCloud too.` : ''}`)))) return;
+        const linked = D.tx.filter(y => y.depositId && t.deposits?.some(x => x.id === y.depositId || x.txId === y.id));
+        if (!(await confirmBox(L(`${t.name} silinsin mi?${n ? ` ${n} belgesi pCloud'dan da silinir.` : ''}${t.deposits?.length ? ` Depozito hareketleri${linked.length ? ` ve onlara bağlı ${linked.length} gelir/gider kaydı` : ''} da silinir.` : ''}`, `Delete ${t.name}?${n ? ` ${n} documents are deleted from pCloud too.` : ''}${linked.length ? ` ${linked.length} linked entries are deleted too.` : ''}`)))) return;
+        try {
+          await guardEntries(linked);
+        } catch (e) {
+          return toast(e.message, 5000);
+        }
         for (const d of D.docs.filter(d => d.propertyId === p.id && d.tenantId === t.id)) await deleteDoc(d.id);
         const fresh = propById(p.id),
           ld = leaseData(fresh);
-        await save('props', { ...fresh, leases: ld.leases, tenants: ld.tenants.filter(x => x.id !== t.id) });
+        await depositCommit(fresh, ld.tenants, ld.tenants.filter(x => x.id !== t.id));
         render();
       }),
   );
