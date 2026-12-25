@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.44.0';
+const APP_VERSION = '0.44.1';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');

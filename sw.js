@@ -1,6 +1,6 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.44.0';
+const CACHE = 'kira-defteri-v0.44.1';
 const FILES = [
   './',
   'index.html',

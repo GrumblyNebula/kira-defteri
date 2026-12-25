@@ -219,6 +219,37 @@ def quarter_of(version):
     return (first - dt.timedelta(days=1)).isoformat()
 
 
+def sale_rows(result):
+    """Valuer-General tablosu: başlıkta "Sales 3Q 2025", "Median 3Q 2025"… → {'2025-3': {SUBURB: [ortanca bin $, satış]}}"""
+    cols = {}
+    for f in result.get('fields', []):
+        m = re.match(r'(sales|median)\s*(?:([1-4])\s*Q|Q\s*([1-4]))\s*(20\d{2})$', re.sub(r'\s+', ' ', str(f.get('id'))).strip(), re.I)
+        if m:
+            cols.setdefault(f'{m.group(4)}-{m.group(2) or m.group(3)}', {})[m.group(1).lower()] = f['id']
+    out = {}
+
+    def num(v):
+        try:
+            return float(re.sub(r'[$,\s]', '', str(v)))
+        except ValueError:
+            return 0
+
+    for q, c in cols.items():
+        if len(c) < 2:
+            continue
+        for row in result.get('records', []):
+            name = re.sub(r'\s+', ' ', next((str(v) for k, v in row.items() if k.strip().lower() == 'suburb' and v), '')).strip().upper()
+            n, v = num(row.get(c['sales'])), num(row.get(c['median']))
+            if not name or not 1 <= n < 2000 or not 50000 < v < 20000000:
+                continue
+            old = out.setdefault(q, {}).get(name)  # iki belediyeye bölünmüş suburb: satış ağırlıklı
+            out[q][name] = [(old[0] * old[1] + v * n) / (old[1] + n), old[1] + n] if old else [v, n]
+    out = {q: {k: [round(v / 1000), int(n)] for k, (v, n) in x.items()} for q, x in out.items()}
+    if not out or max(map(len, out.values())) < 150:
+        raise ValueError('tablo okunamadı')
+    return out
+
+
 # ---------- Toplama ----------
 def load(path):
     try:
@@ -266,13 +297,11 @@ def market(now):
         dump(path, {'app': 'mulk-defteri-piyasa', 'at': now.isoformat(timespec='seconds'), 'src': 'TCMB EVDS; OECD ve BLS (FRED)', **data})
 
 
-def sa_rent(now):
+def sa_rent(now, fetch_page):
     path = OUT.with_name('kira-sa.json')
     data = load(path)
     name = 'National-Digital/sa-private-rents-by-suburb'
     status = data.get('status', {})
-
-    fetch_page = patient_get()
 
     def fetch():
         meta = json.loads(fetch_page(f'https://huggingface.co/datasets/{name}/resolve/main/publicdata.json'))
@@ -295,6 +324,50 @@ def sa_rent(now):
     runner(status, now)('SA kira raporu', fetch)
     if data.get('q'):
         dump(path, {'app': 'mulk-defteri-kira-sa', 'at': now.isoformat(timespec='seconds'), 'src': 'South Australian Housing Trust, Government of South Australia, Private Rent Report (CC BY 4.0), publicdata.au', 'status': status, 'q': data['q']})
+    return status
+
+
+def sa_sales(now, fetch_page):
+    """Adelaide: suburb suburb üç aylık ortanca ev satış fiyatı (2014'ten beri). İlk seferde hepsi, sonra yalnız yeni çeyrekler"""
+    path = OUT.with_name('ev-sa.json')
+    data = load(path)
+    status, done, table = data.get('status', {}), data.get('done', []), {}
+    api = 'https://data.sa.gov.au/data/api/3/action/'
+    for name, x in data.get('s', {}).items():
+        for q, m, n in zip(data['q'], x['m'], x['n']):
+            if m:
+                table.setdefault(q, {})[name] = [m, n]
+
+    def fetch():
+        pack = json.loads(fetch_page(api + 'package_show?id=metro-median-house-sales'))['result']['resources']
+        todo = []
+        for x in pack:
+            m = re.search(r'Q([1-4])\s*(20\d{2})', str(x.get('name')))
+            if m and str(x.get('datastore_active')).lower() == 'true' and x['id'] not in done:
+                todo.append((m.group(2) + m.group(1), x['id']))
+        errors = []
+        for _, rid in sorted(todo):  # eskiden yeniye: sonraki dosyadaki düzeltilmiş rakam geçerli olur
+            try:
+                got = sale_rows(json.loads(fetch_page(api + 'datastore_search?' + urllib.parse.urlencode({'resource_id': rid, 'limit': 5000})))['result'])
+            except Exception as e:  # bir çeyrek bozuksa diğerleri sürsün; sonraki çalışmada yeniden denenir
+                errors.append(e)
+                if len(errors) > 5:
+                    break
+                continue
+            for q, rows in got.items():
+                table.setdefault(q, {}).update(rows)
+            done.append(rid)
+            time.sleep(1)
+        if errors and (len(errors) > 5 or not table):
+            raise errors[0]
+
+    runner(status, now)('Adelaide ev fiyatları', fetch)
+    if len(table) >= 8:
+        qs = sorted(table)
+        names = sorted({k for t in table.values() for k in t})
+        dump(path, {'app': 'mulk-defteri-ev-sa', 'at': now.isoformat(timespec='seconds'), 'src': 'Metro median house sales, Government of South Australia (CC BY 4.0), data.sa.gov.au', 'status': status, 'done': done, 'q': qs,
+                    's': {k: {'m': [table[q].get(k, [0, 0])[0] for q in qs], 'n': [table[q].get(k, [0, 0])[1] for q in qs]} for k in names}})
+    return status
 
 
 def main():
@@ -320,7 +393,14 @@ def main():
     if not any(s['ok'] for s in status.values()):
         raise SystemExit('Hiçbir kaynak gelmedi; dosya değiştirilmedi')
     dump(OUT, {'app': 'mulk-defteri-veri', 'at': now.isoformat(timespec='seconds'), 'status': status, 'series': series, 'hpi': hpi, 'imf': imf})
-    sa_rent(now)  # en yavaş kaynak; diğerleri yazıldıktan sonra
+    # En yavaş kaynaklar, diğerleri yazıldıktan sonra. Durumları uygulamada görünsün diye piyasa.json'a da eklenir
+    slow = patient_get()  # bekleme hakkı ikisine ortak: iş süre sınırına takılmasın
+    extra = {**sa_sales(now, slow), **sa_rent(now, slow)}
+    path = OUT.with_name('piyasa.json')
+    j = load(path)
+    if j:
+        j['status'] = {**j.get('status', {}), **extra}
+        dump(path, j)
 
 
 if __name__ == '__main__':

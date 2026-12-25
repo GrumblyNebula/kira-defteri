@@ -21,6 +21,11 @@ const medianOf = a => {
     n = s.length;
   return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null;
 };
+const isFlat = p => ['apartment', 'unit', 'condo', 'studio'].includes(p.propertyType);
+/** Suburb adı karşılaştırması: "Mt Barker" = "MOUNT BARKER" */
+const saKey = s => trKey(String(s || '').replace(/^\s*mt\.?\s+/i, 'mount '));
+/** Suburb'ü yazılmış Avustralya evi */
+const saWanted = p => !p.deleted && !p.archived && Countries.normalize(p.country) === 'AU' && p.use !== 'land' && !!saKey(specOf(p).hood);
 const specOf = p => (p.spec && typeof p.spec === 'object' ? p.spec : {});
 const marketOf = p => {
   const m = p.market && typeof p.market === 'object' ? p.market : {};
@@ -34,8 +39,17 @@ const monthlyOf = x => (x.per === 'w' ? x.amount * WEEKS_PER_MONTH : x.amount);
 const Market = {
   feed: null, // {fetched, at, rent, sale, national, deposit, status, error}
   _c: new Map(),
+  sa: null, // Güney Avustralya: {id, fetched, rent:{çeyrek sonu:{suburb:{h3:…}}}, sale:{q:[…], s:{SUBURB:{m,n}}}}
+  _sm: null,
   async load() {
-    if (!this.feed) this.feed = (await DB.get('meta', 'marketFeed')) || { id: 'marketFeed' };
+    if (this.feed && this.sa) return;
+    const feed = (await DB.get('meta', 'marketFeed')) || { id: 'marketFeed' },
+      sa = (await DB.get('meta', 'saFeed')) || { id: 'saFeed' };
+    this.feed ||= feed;
+    this.sa ||= sa;
+    // Tablolar gelmeden çizilmiş ekranın ara hesapları kalmasın
+    this._sm = null;
+    this._c.clear();
   },
   /** Aylık işin yazdığı piyasa.json (sitenin kendi GitHub deposu) */
   url: name => Infl.ownURL().replace('enflasyon.json', name),
@@ -57,6 +71,94 @@ const Market = {
       this.feed = { ...this.feed, id: 'marketFeed', error: e.message };
     }
     this._c.clear();
+  },
+  /** Suburb tabloları: bütünü iner, eşleştirme cihazda yapılır. true = yeni veri geldi */
+  async refreshSA(force = false) {
+    await this.load();
+    const today = todayISO();
+    if (!force && (this._triedSA === today || this.sa.fetched === today)) return false;
+    this._triedSA = today;
+    const obj = x => x && typeof x === 'object' && !Array.isArray(x),
+      get = async (name, app) => {
+        try {
+          const r = await fetch(this.url(name), { referrerPolicy: 'no-referrer', cache: 'no-store', signal: rateTimeout() }),
+            j = r.ok ? await r.json() : null;
+          return j?.app === app ? j : null;
+        } catch {
+          return null;
+        }
+      },
+      [a, b] = await Promise.all([get('kira-sa.json', 'mulk-defteri-kira-sa'), get('ev-sa.json', 'mulk-defteri-ev-sa')]),
+      next = { ...this.sa, id: 'saFeed' };
+    if (a && obj(a.q)) next.rent = Object.fromEntries(Object.entries(a.q).filter(([q, t]) => isoOK(q) && obj(t)));
+    if (b && obj(b.s) && Array.isArray(b.q) && b.q.length >= 8 && b.q.every(q => /^20\d{2}-[1-4]$/.test(q))) next.sale = { q: b.q, s: Object.fromEntries(Object.entries(b.s).filter(([, x]) => Array.isArray(x?.m) && Array.isArray(x?.n) && x.m.length === b.q.length && x.n.length === b.q.length)) };
+    if (!a && !b) return false;
+    if (a && b) next.fetched = today;
+    this.sa = next;
+    this._sm = null;
+    this._c.clear();
+    await DB.put('meta', next);
+    return true;
+  },
+  /** Suburb kira raporu: [{date, w}] haftalık ortanca */
+  saRents(p) {
+    const s = specOf(p),
+      beds = Math.round(+s.beds);
+    if (!saWanted(p) || !(beds > 0) || !this.sa?.rent) return [];
+    const hood = saKey(s.hood),
+      col = (isFlat(p) ? 'f' : 'h') + Math.min(4, beds),
+      out = [];
+    for (const q of Object.keys(this.sa.rent).sort()) {
+      const v = Object.entries(this.sa.rent[q]).find(([n]) => saKey(n) === hood)?.[1]?.[col];
+      if (typeof v === 'number' && v > 0) out.push({ date: q, w: v });
+    }
+    return out;
+  },
+  /** Bütün suburb'lardan genel Adelaide çizgisi: suburb'ların kendi fiyat düzeyi ayıklanır, satış sayısıyla ağırlıklı */
+  saleModel() {
+    if (this._sm) return this._sm;
+    const T = this.sa?.sale;
+    if (!T) return null;
+    const Q = T.q.length,
+      rows = Object.entries(T.s).map(([name, x]) => ({ key: saKey(name), pts: x.m.map((m, q) => ({ q, y: Math.log(m), n: Math.min(40, x.n[q]) })).filter(z => T.s[name].m[z.q] > 0 && z.n > 0), n: x.n, m: x.m, fe: 0 })),
+      M = Array(Q).fill(0);
+    for (let k = 0; k < 25; k++) {
+      for (const r of rows) {
+        const w = r.pts.reduce((s, z) => s + z.n, 0);
+        r.fe = w ? r.pts.reduce((s, z) => s + z.n * (z.y - M[z.q]), 0) / w : 0;
+      }
+      const a = Array(Q).fill(0),
+        b = Array(Q).fill(0);
+      for (const r of rows) for (const z of r.pts) ((a[z.q] += z.n * (z.y - r.fe)), (b[z.q] += z.n));
+      for (let q = 0; q < Q; q++) M[q] = b[q] ? a[q] / b[q] : NaN;
+    }
+    return (this._sm = { rows: new Map(rows.map(r => [r.key, r])), M, q: T.q });
+  },
+  /** Evin suburb'ünün fiyat çizgisi. Az satışlı çeyrekler tek başına sıçratmasın diye komşu çeyreklerle ve genel çizgiyle yumuşatılır */
+  saSale(p) {
+    if (!saWanted(p) || isFlat(p)) return null;
+    const m = this.saleModel(),
+      r = m?.rows.get(saKey(specOf(p).hood));
+    if (!r) return null;
+    const total = r.pts.reduce((s, z) => s + z.n, 0);
+    if (total < 20) return null;
+    const pts = m.q.map((q, i) => {
+        let a = 0,
+          b = 15;
+        for (const z of r.pts) {
+          const w = z.n * Math.exp(-((z.q - i) ** 2) / 18);
+          a += w * Math.max(-0.5, Math.min(0.5, z.y - m.M[z.q] - r.fe));
+          b += w;
+        }
+        return [mIdx(`${q.slice(0, 4)}-01`) + (+q.slice(5) - 1) * 3 + 1.5, Math.exp(m.M[i] + r.fe + a / b) * 1000];
+      }).filter(x => Number.isFinite(x[1])),
+      sold = r.n.slice(-4).reduce((s, x) => s + x, 0);
+    return { pts, now: pts.at(-1)[1], q: m.q.at(-1), sold };
+  },
+  _saLine(p) {
+    const k = `sa:${p.id}:${p.updatedAt || 0}:${dataRev}`;
+    if (!this._c.has(k)) this._c.set(k, this.saSale(p)?.pts || []);
+    return this._c.get(k);
   },
   /** {'YYYY-MM': v} ya da {start, v:[…]} → [[ay kesri, değer]] sıralı; ayın ortasına konur */
   points(s) {
@@ -117,9 +219,10 @@ const Market = {
     const co = Countries.normalize(p.country),
       mine = this.smooth(this.points(marketOf(p).idx[kind])),
       reg = co === 'TR' ? regionOf(specOf(p).city) : '',
-      good = [mine, reg ? this.line(kind, reg) : []].filter(x => x.length > 1),
+      hood = co === 'AU' && kind === 'sale' ? this._saLine(p) : [],
+      good = [mine, reg ? this.line(kind, reg) : [], hood].filter(x => x.length > 1),
       wide = [kind === 'rent' ? (co === 'TR' ? this.line('rent', 'TR') : []) : co === 'TR' ? this.line('sale', 'TR') : this.hpiLine(co), kind === 'rent' ? this.line('national', co) : this.hpiLine(co)].filter(x => x.length > 1);
-    return { good, wide, mine: mine.length > 1, reg };
+    return { good, wide, mine: mine.length > 1, reg, hood: hood.length > 1 };
   },
   /** Aylık birikimli artış yolu: {c: log düzeyi, e: 1 = tahmini adım}. 2000-01'den başlar */
   path(p, kind) {
@@ -208,7 +311,8 @@ const Market = {
   rentAnchors(p) {
     const k = marketOf(p),
       cut = 1 - Math.min(50, Math.max(0, k.cut || 0)) / 100,
-      out = k.est.map(x => ({ m: mPos(x.date), v: monthlyOf(x), date: x.date, src: 'est', n: 1, note: x.src || '' })),
+      sa = this.saRents(p),
+      out = [...(sa.length ? k.est.filter(x => x.kind !== 'sa') : k.est), ...sa.map(x => ({ date: x.date, amount: x.w * (1 + (k.adj || 0) / 100), per: 'w', src: L('SA kira raporu', 'SA rent report') }))].map(x => ({ m: mPos(x.date), v: monthlyOf(x), date: x.date, src: 'est', n: 1, note: x.src || '' })),
       list = [...k.comps].sort((a, b) => a.date.localeCompare(b.date));
     // Birbirine 60 günden yakın ilanlar tek grup: ortancası alınır
     let g = [];

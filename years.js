@@ -289,6 +289,7 @@ async function rentInsteadCard(p, box) {
   if (!box || useOf(p) !== 'own') return;
   await ExtraData.load();
   await Market.load();
+  if (saWanted(p)) await Market.refreshSA();
   if (p.acq?.funds?.length) await Market.prepareFX(p);
   if (p.acq?.funds?.some(f => f.kind === 'gold') && !ExtraData.goldLast()) await ExtraData.refresh();
   if (!box.isConnected) return;

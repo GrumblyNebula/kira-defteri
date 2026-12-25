@@ -59,6 +59,7 @@ const ExtraData = {
     this._tried = todayISO();
     const today = todayISO(),
       jobs = [Infl.refresh(force), Market.refresh(force)];
+    if (D.props.some(saWanted)) jobs.push(Market.refreshSA(force));
     if (force || this.cpi.fetched !== today) jobs.push(this.fetchCPI());
     if (force || this.gold.fetched !== today) jobs.push(this.fetchGold());
     await Promise.all(jobs);

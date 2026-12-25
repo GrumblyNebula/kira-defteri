@@ -73,7 +73,7 @@ function valueView() {
     acqSummaryHTML(p, latest) +
     ms('Güncel tahmini borç|Estimated current debt', fmtMoney(debt, currency)) +
     (latest ? ms('Tahmini öz sermaye|Estimated equity', fmtMoney(latest.amount - debt, currency)) : '') +
-    '</div>' +
+    '</div><div id="saBox"></div>' +
     '<div class="spread section-title"><h3>' +
     L('Değerleme geçmişi', 'Valuation history') +
     '</h3><button class="btn primary small" id="valueAdd">+ ' +
@@ -113,12 +113,18 @@ function valueView() {
     L(S.valueGraph ? 'Grafiği gizle' : 'Grafikle göster', S.valueGraph ? 'Hide chart' : 'Show chart') +
     '</button><div id="valueChart"></div><div id="mkBox"></div>';
   $('#subBack').onclick = subBack;
-  $('#mkBox').innerHTML = marketCardHTML(p);
-  bindMarketCard(p);
-  if (!Market.feed || !Infl.st)
-    ExtraData.load().then(() => {
-      if (S.view === 'value' && $('#mkBox') && S.propOpen === p.id) (($('#mkBox').innerHTML = marketCardHTML(p)), bindMarketCard(p));
-    });
+  const drawMarket = () => {
+    if (S.view !== 'value' || !$('#mkBox') || S.propOpen !== p.id) return;
+    $('#saBox').innerHTML = saValueHTML(p);
+    $('#mkBox').innerHTML = marketCardHTML(p);
+    bindMarketCard(p);
+  };
+  drawMarket();
+  ExtraData.load().then(async () => {
+    drawMarket();
+    // Suburb yeni yazıldıysa tablolar o anda iner
+    if (saWanted(p) && (await Market.refreshSA())) drawMarket();
+  });
   $('#valueAdd').onclick = () => valueForm(p);
   $('#valueCost').onclick = () => purchaseForm(p);
   fillFx($('#view'));
