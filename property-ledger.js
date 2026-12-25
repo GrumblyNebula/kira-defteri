@@ -147,6 +147,7 @@ function valueView() {
     render();
   };
   if (S.valueGraph && rows.length > 1) drawValueChart(p, rows);
+  Simple.value(p, latest, debt);
 }
 function drawValueChart(p, rows) {
   const cur = S.valueCurrency || p.currency,
@@ -1186,12 +1187,14 @@ function tenantDocuments(p, t) {
     },
   );
 }
-// Sahiplik oranları iki kişilik: o1 / o2. Adlar kodda değil, bu cihazın ayarında (ownerNames) durur.
+// Vergi payları iki kişilik: o1 / o2. Adlar kodda değil, uygulamada girilir. Pay girilen evin kaydında da
+// durur (taxOwners), böylece öteki cihaza eşitlenir; en son yazılan ad geçerlidir.
 function ownerNames() {
-  const n = store('ownerNames') || {};
+  const n = [store('ownerNames'), ...D.props.map(p => p.taxOwners)].filter(Boolean).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || {};
   return { o1: String(n.o1 || '').slice(0, 40), o2: String(n.o2 || '').slice(0, 40) };
 }
 function ownerName(k) {
+  if (k === 'joint') return L('İkimiz', 'Both');
   const n = ownerNames()[k];
   return n || (k === 'o1' ? L('Kişi 1', 'Person 1') : L('Kişi 2', 'Person 2'));
 }
@@ -1218,129 +1221,154 @@ function normalizeOwnership(p) {
   }
   return { ...p, ownership: list, updatedAt: Date.now() };
 }
+/** Bir evin o tarihteki vergi payı (0–1). Kişi seçiliyken pay girilmemişse null; ortakta evin tamamı */
 function ownershipShare(p, date, owner, jurisdiction) {
-  if (!owner || owner === 'legacy') return jurisdiction === 'AU' ? (p.taxShare ?? 100) / 100 : 1;
   const v = [...(p.ownership || [])]
     .filter(s => s.date <= date)
     .sort((a, b) => a.date.localeCompare(b.date))
     .at(-1);
-  return v ? Number(v[owner]) / 100 : null;
+  if (owner === 'o1' || owner === 'o2') return v ? Number(v[owner]) / 100 : null;
+  if (v) return Math.round((Number(v.o1) + Number(v.o2)) * 1e6) / 1e8;
+  return jurisdiction === 'AU' ? (p.taxShare ?? 100) / 100 : 1;
 }
+const OWN_START = '2000-01-01'; // "baştan beri"
+const ownPct = v => '%' + inTxt(Math.round(v * 1000) / 1000);
 function ownershipForm(properties) {
-  const rows = properties.map(p => ({
-    p,
-    history: [...(p.ownership || [])].sort((a, b) => a.date.localeCompare(b.date)),
-  }));
+  const names = ownerNames(),
+    rows = properties.map(p => ({ p, history: [...(p.ownership || [])].sort((a, b) => a.date.localeCompare(b.date)), gone: [] })),
+    since = d => (d === OWN_START ? L('baştan beri', 'from the start') : L(`${fmtDate(d)} tarihinden beri`, `since ${fmtDate(d)}`)),
+    listHTML = r =>
+      r.history.length > 1 || (r.history[0] && r.history[0].date !== OWN_START)
+        ? r.history
+            .map(
+              h =>
+                `<div class="spread small"><span>${since(h.date)} · ${esc(ownerName('o1'))} ${ownPct(h.o1)} · ${esc(ownerName('o2'))} ${ownPct(h.o2)}</span><span class="row nowrap"><button type="button" class="btn small" data-own-edit="${esc(h.date)}">${L('Düzenle', 'Edit')}</button><button type="button" class="btn small" data-own-del="${esc(h.date)}" aria-label="${L('Payı sil', 'Delete share')}">×</button></span></div>`,
+            )
+            .join('')
+        : '';
   openModal(
-    '<h3>' +
-      L('Sahiplik oranları', 'Ownership shares') +
-      '</h3><p class="small muted">' +
-      L(
-        'Yalnız vergi raporunda kullanılır. Eski tek pay, siz atayana kadar mevcut rapor payı olarak kalır.',
-        'Tax reports only. Legacy single share remains unassigned until you define ownership.',
-      ) +
-      '</p><div class="mlform"><div class="fields2">' +
-      field('ownN1', '1. kişinin adı|Person 1 name', ownerNames().o1, 'text') +
-      field('ownN2', '2. kişinin adı|Person 2 name', ownerNames().o2, 'text') +
-      '</div><p class="small muted">' +
-      L('Adlar sadece bu cihazda saklanır.', 'Names are stored on this device only.') +
-      '</p>' +
-      rows
-        .map(
-          ({ p, history }, i) =>
-            '<section class="formgroup own-row" data-own="' +
-            i +
-            '"><h4>' +
-            esc(p.name) +
-            '</h4><div class="own-history">' +
-            history
-              .map(
-                h =>
-                  '<div class="spread small"><span>' +
-                  fmtDate(h.date) +
-                  ' · ' +
-                  esc(ownerName('o1')) +
-                  ' %' +
-                  h.o1 +
-                  ' · ' +
-                  esc(ownerName('o2')) +
-                  ' %' +
-                  h.o2 +
-                  '</span><button type="button" class="btn small" data-own-edit="' +
-                  esc(h.date) +
-                  '">' +
-                  L('Düzenle', 'Edit') +
-                  '</button></div>',
-              )
-              .join('') +
-            '</div><div class="fields2 own-fields">' +
-            field('ownDate' + i, 'Geçerlilik tarihi|Effective date', '', 'date') +
-            field('ownE' + i, ownerName('o1') + ' (%)|' + ownerName('o1') + ' (%)', '') +
-            field('ownS' + i, ownerName('o2') + ' (%)|' + ownerName('o2') + ' (%)', '') +
-            '</div><small>' +
-            L('Önceki rapor payı', 'Legacy report share') +
-            ': ' +
-            (p.taxShare ?? 100) +
-            '%</small></section>',
-        )
-        .join('') +
-      '<div class="row formfoot">' +
-      mb('exit', 'Vazgeç|Cancel') +
-      mb('ok', 'Kaydet|Save', 'primary') +
-      '</div></div>',
+    `<h3>${L('Vergide kimin payı ne kadar?', 'Who owns what share for tax?')}</h3>
+    <p class="small muted">${L('Yalnız vergi raporunda kullanılır; kayıtlarda kişi sorulmaz. Tapudaki payı yaz.', 'Used in tax reports only; entries never ask for a person. Use the share on the title deed.')}</p>
+    <div class="mlform"><div class="fields2">${field('ownN1', '1. kişinin adı|Person 1 name', names.o1, 'text')}${field('ownN2', '2. kişinin adı|Person 2 name', names.o2, 'text')}</div>
+    <button type="button" class="btn small" id="ownHalf">${L('Boş evleri yarı yarıya yap', 'Set empty homes to half each')}</button>
+    ${rows
+      .map((r, i) => {
+        const h = r.history.at(-1);
+        return `<section class="formgroup own-row" data-own="${i}"><div class="spread"><h4>${esc(r.p.name)} ${countryBadge(r.p.country)}</h4></div>
+        <div class="own-history">${listHTML(r)}</div>
+        <div class="seg small-seg own-quick"><button type="button" data-q="100" data-own-name="o1"></button><button type="button" data-q="50">${L('Yarı yarıya', 'Half each')}</button><button type="button" data-q="0" data-own-name="o2"></button></div>
+        <div class="fields2 own-fields">${field('ownE' + i, '%', h ? inTxt(h.o1) : '')}${field('ownS' + i, '%', h ? inTxt(h.o2) : '')}</div>
+        <p class="small muted own-sum"></p>
+        <details class="more"><summary>${L('Pay sonradan değiştiyse', 'If the share changed later')}</summary>${field('ownDate' + i, 'Bu pay hangi tarihten geçerli? Boşsa baştan beri|From which date? Empty = from the start', h && h.date !== OWN_START ? h.date : '', 'date')}</details></section>`;
+      })
+      .join('')}
+    <div class="row formfoot">${mb('exit', 'Vazgeç|Cancel')}${mb('ok', 'Kaydet|Save', 'primary')}</div></div>`,
     root => {
-      rows.forEach(({ history }, i) =>
-        $$('[data-own-edit]', $('[data-own="' + i + '"]', root)).forEach(
+      const num = k => {
+          const t = mv(k).trim();
+          return t === '' ? null : parseAmount(t);
+        },
+        sec = i => $(`[data-own="${i}"]`, root);
+      const label = () => {
+        const nm = k => mv(k === 'o1' ? 'ownN1' : 'ownN2').trim() || (k === 'o1' ? L('Kişi 1', 'Person 1') : L('Kişi 2', 'Person 2'));
+        $$('[data-own-name]', root).forEach(b => (b.textContent = L('Tamamı ', 'All ') + nm(b.dataset.ownName)));
+        rows.forEach((r, i) => {
+          ml('ownE' + i).previousElementSibling.textContent = nm('o1') + ' (%)';
+          ml('ownS' + i).previousElementSibling.textContent = nm('o2') + ' (%)';
+        });
+      };
+      const draw = i => {
+        const e = num('ownE' + i),
+          s = num('ownS' + i),
+          rest = e === null || s === null ? null : 100 - e - s;
+        $$('[data-q]', sec(i)).forEach(b => b.classList.toggle('on', e === +b.dataset.q && s === 100 - +b.dataset.q));
+        $('.own-sum', sec(i)).textContent =
+          e === null && s === null
+            ? L('Pay girilmemiş.', 'No share entered.')
+            : rest > 0.0001
+              ? L(`Kalan ${ownPct(rest)} başka birine ait sayılır, rapora girmez.`, `The remaining ${ownPct(rest)} counts as someone else’s and is left out.`)
+              : '';
+      };
+      const set = (i, e, s) => {
+        ml('ownE' + i).value = inTxt(e);
+        ml('ownS' + i).value = inTxt(s);
+        draw(i);
+      };
+      const round = v => Math.round(v * 1e6) / 1e6;
+      label();
+      ml('ownN1').oninput = ml('ownN2').oninput = label;
+      const bindHistory = i => {
+        const r = rows[i];
+        $$('[data-own-edit]', sec(i)).forEach(
           b =>
             (b.onclick = () => {
-              const h = history.find(h => h.date === b.dataset.ownEdit);
-              ml('ownDate' + i).value = h.date;
-              ml('ownE' + i).value = h.o1;
-              ml('ownS' + i).value = h.o2;
+              const h = r.history.find(x => x.date === b.dataset.ownEdit);
+              set(i, h.o1, h.o2);
+              ml('ownDate' + i).value = h.date === OWN_START ? '' : h.date;
+              $('details', sec(i)).open = true;
             }),
-        ),
-      );
+        );
+        $$('[data-own-del]', sec(i)).forEach(
+          b =>
+            (b.onclick = () => {
+              const date = b.dataset.ownDel;
+              r.gone.push(date);
+              r.history = r.history.filter(x => x.date !== date);
+              const h = r.history.at(-1);
+              ml('ownE' + i).value = h ? inTxt(h.o1) : '';
+              ml('ownS' + i).value = h ? inTxt(h.o2) : '';
+              ml('ownDate' + i).value = h && h.date !== OWN_START ? h.date : '';
+              $('.own-history', sec(i)).innerHTML = listHTML(r);
+              bindHistory(i);
+              draw(i);
+            }),
+        );
+      };
+      rows.forEach((r, i) => {
+        draw(i);
+        bindHistory(i);
+        $$('[data-q]', sec(i)).forEach(b => (b.onclick = () => set(i, +b.dataset.q, 100 - +b.dataset.q)));
+        // Birini yazınca öteki 100'e tamamlanır; ikinciyi düşürmek üçüncü bir ortağa pay bırakır
+        ml('ownE' + i).oninput = () => {
+          const e = num('ownE' + i);
+          if (e !== null && e >= 0 && e <= 100) ml('ownS' + i).value = inTxt(round(100 - e));
+          draw(i);
+        };
+        ml('ownS' + i).oninput = () => {
+          const s = num('ownS' + i),
+            e = num('ownE' + i);
+          if (s !== null && s >= 0 && s <= 100 && (e === null || e + s > 100)) ml('ownE' + i).value = inTxt(round(100 - s));
+          draw(i);
+        };
+      });
+      $('#ownHalf', root).onclick = () => rows.forEach((r, i) => num('ownE' + i) === null && num('ownS' + i) === null && set(i, 50, 50));
       mc('exit', requestCloseModal);
       mc('ok', async () => {
-        store('ownerNames', { o1: mv('ownN1').trim().slice(0, 40), o2: mv('ownN2').trim().slice(0, 40) });
-        const changes = [];
+        const now = Date.now(),
+          n = { o1: mv('ownN1').trim().slice(0, 40), o2: mv('ownN2').trim().slice(0, 40), at: now },
+          renamed = n.o1 !== names.o1 || n.o2 !== names.o2,
+          changes = [];
         for (let i = 0; i < rows.length; i++) {
-          const { p, history } = rows[i],
-            date = mv('ownDate' + i),
-            e = mv('ownE' + i),
-            s = mv('ownS' + i);
-          if (!date && !e && !s) continue;
-          if (
-            !Mortgage.valid(date) ||
-            !e ||
-            !s ||
-            !Number.isFinite(+e) ||
-            !Number.isFinite(+s) ||
-            +e < 0 ||
-            +s < 0 ||
-            +e > 100 ||
-            +s > 100 ||
-            +e + +s > 100.000001
-          )
-            throw Error(
-              esc(p.name) +
-                ': ' +
-                L(
-                  'Tarih ve oranları kontrol edin. Toplam en fazla %100.',
-                  'Check date and shares; total cannot exceed 100%.',
-                ),
-            );
-          const until = history.find(h => h.date > date)?.date || '9999-12-31';
-          if (p.taxLocks?.some(x => x.end >= date && x.start < until))
-            throw Error(p.name + ': ' + L('Vergi dönemi kilitli.', 'Tax period locked.'));
-          changes.push({
-            ...propById(p.id),
-            ownership: [...history.filter(h => h.date !== date), { date, o1: +e, o2: +s }].sort((a, b) =>
-              a.date.localeCompare(b.date),
-            ),
-            updatedAt: Date.now(),
-          });
+          const { p, gone } = rows[i],
+            fresh = propById(p.id),
+            e = num('ownE' + i),
+            s = num('ownS' + i),
+            date = mv('ownDate' + i) || OWN_START;
+          let next = (fresh.ownership || []).filter(h => !gone.includes(h.date));
+          if (e !== null || s !== null) {
+            if (!Mortgage.valid(date) || e === null || s === null || !(e >= 0 && s >= 0 && e <= 100 && s <= 100) || e + s > 100.000001)
+              throw Error(p.name + ': ' + L('Payları kontrol et. Toplam en fazla %100 olur.', 'Check the shares; the total cannot exceed 100%.'));
+            next = [...next.filter(h => h.date !== date), { date, o1: e, o2: s }];
+          }
+          next.sort((a, b) => a.date.localeCompare(b.date));
+          const changed = JSON.stringify(next.map(h => [h.date, h.o1, h.o2])) !== JSON.stringify([...(fresh.ownership || [])].sort((a, b) => a.date.localeCompare(b.date)).map(h => [h.date, h.o1, h.o2]));
+          if (!changed && !(renamed && next.length)) continue;
+          // Kilitli bir dönemin payı değişemez
+          if (changed && fresh.taxLocks?.some(x => ownRates(fresh.ownership, x) !== ownRates(next, x)))
+            throw Error(p.name + ': ' + L('Bu değişiklik kilitli bir vergi dönemini etkiliyor. Önce kilidi aç.', 'This changes a locked tax period. Unlock it first.'));
+          changes.push({ ...fresh, ownership: next, taxOwners: n, updatedAt: now });
         }
+        if (renamed) store('ownerNames', n);
         if (changes.length) {
           await DB.insertAll('props', changes, { replace: true });
           await loadAll();
@@ -1351,6 +1379,12 @@ function ownershipForm(properties) {
       });
     },
   );
+}
+/** Kilitli dönemde geçerli paylar: dönem başındaki pay ve dönem içindeki değişiklikler */
+function ownRates(list, { start, end }) {
+  const a = [...(list || [])].sort((x, y) => x.date.localeCompare(y.date)),
+    first = a.filter(h => h.date <= start).at(-1);
+  return JSON.stringify([first && [first.o1, first.o2], ...a.filter(h => h.date > start && h.date <= end).map(h => [h.date, h.o1, h.o2])]);
 }
 function noticeBadge(n) {
   return n

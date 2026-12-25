@@ -1,9 +1,15 @@
-/* Projeksiyonlar (v0.43): Mortgage ve Amortisman sayfalarının üstündeki deneme alanları.
+/* Projeksiyonlar (v0.43): Mortgage ve Amortisman sayfalarının altındaki deneme alanları.
    Hiçbiri kayıt değiştirmez; kaydırıcıların yeri yalnız uygulama açıkken hatırlanır. */
 'use strict';
 const PJ = { loan: new Map(), am: new Map(), pick: {} };
 const PJ_C = { base: '#9aa3ad', now: '#257de0', ok: '#00b894', value: '#6a4ce2', bad: '#f47230' };
 const pjNum = (v, d = 2) => inTxt(Math.round(v * 10 ** d) / 10 ** d);
+/** Para kutusu: "3.500" ve "3,500" üç bin beş yüzdür (parseAmount bunları 3,5 okur), "3,500.50" da kabul */
+const pjAmt = t => {
+  const s = String(t ?? '').replace(/\s/g, '');
+  if (/^[1-9]\d{0,2}(\.\d{3})+$|^[1-9]\d{0,2}(,\d{3})+$/.test(s)) return +s.replace(/[.,]/g, '');
+  return parseAmount(/^\d{1,3}(,\d{3})+\.\d*$/.test(s) ? s.replace(/,/g, '') : s);
+};
 const pjMoney = (v, cur) => fmtMoney(Math.round(v), cur).replace(/[,.]00(?=\D*$)/, '');
 const pjShort = (v, cur) => {
   const a = Math.abs(v),
@@ -32,7 +38,10 @@ function pjPut(root, k, txt, range, max) {
   if (i && document.activeElement !== i) i.value = txt;
   if (r) {
     if (max !== undefined) r.max = max;
+    const base = +(r.dataset.max ||= r.max);
     if (+r.max < range) r.max = Math.ceil(range * 1.25);
+    // Yanlışlıkla yazılan dev tutardan sonra kaydırıcı eski aralığına dönsün
+    else if (r.dataset.hold !== '1' && +r.max > base && +r.max > range * 4) r.max = Math.max(base, Math.ceil(range * 1.25));
     if (r.dataset.hold !== '1') r.value = range;
   }
 }
@@ -50,8 +59,17 @@ function pjBind(root, k, onRange, onText) {
   if (i) {
     i.oninput = () => onText(i.value, false);
     i.onchange = () => onText(i.value, true);
-    i.onkeydown = e => e.key === 'Enter' && i.blur();
+    // Süslü parantez şart: false dönen onkeydown her tuşu iptal eder (0.44.1'de elle yazılamıyordu)
+    i.onkeydown = e => {
+      if (e.key === 'Enter') i.blur();
+    };
   }
+}
+/** Kutuya dokununca içindeki sayı seçilir, yazılan onun yerine geçer; çıkınca kutu hesaptaki değeri gösterir */
+function pjTyping(root, redraw) {
+  const box = e => e.target.matches('input.inp:not([type=month])');
+  root.addEventListener('focusin', e => box(e) && setTimeout(() => document.activeElement === e.target && e.target.setSelectionRange(0, e.target.value.length), 30));
+  root.addEventListener('focusout', e => e.target.matches('.pj-in .inp') && redraw());
 }
 /** Yatık tam ekran (sözleşme geçmişindeki çerçeveyle aynı). paint(kutu, W, H, turn) çizer */
 function pjFull(title, paint) {
@@ -201,7 +219,7 @@ function pjLoanSVG(p, b, s, z, W, H, xmax) {
     <polyline points="${pts(b.next, b.debt)}" fill="none" stroke="${PJ_C.base}" stroke-width="2" stroke-dasharray="5 4"/>
     ${z.ok ? `<polyline points="${pts(z.rows, Math.max(0, b.debt - s.extra))}" fill="none" stroke="${PJ_C.now}" stroke-width="3" stroke-linejoin="round"/><g class="pj-end"><circle cx="${ex}" cy="${Y(0)}" r="24" fill="transparent"/><circle cx="${ex}" cy="${Y(0)}" r="8" fill="${PJ_C.now}" stroke="var(--card)" stroke-width="3"/></g>` : ''}</svg>`;
 }
-/** Mortgage sayfasının üstündeki kart */
+/** Mortgage sayfasının altındaki kart */
 function pjLoanCard(p, box) {
   const open = D.loans.filter(l => l.propertyId === p.id && !l.closed && plans.get(l.id) && !plans.get(l.id).error);
   let l = open.find(x => x.id === PJ.pick[p.id]) || open[0] || null,
@@ -321,16 +339,17 @@ function pjLoanCard(p, box) {
       st.lock = 'end';
       go(keepX);
     },
-    num = (t, fn) => {
-      const v = parseAmount(t);
+    num = (t, fn, read = pjAmt) => {
+      const v = read(t);
       if (Number.isFinite(v) && v >= 0) fn(v);
     };
+  pjTyping(root, go);
   pjBind(root, 'pay', setPay, t => num(t, v => v > 0 && setPay(v)));
   pjBind(root, 'end', v => setEnd(v), t => /^\d{4}-\d{2}$/.test(t) && t > b.from && +t.slice(0, 4) < +b.from.slice(0, 4) + 100 && setEnd(pjMonths(b.from, t)));
   pjBind(root, 'off', v => ((st.off = v), go()), t => num(t, v => ((st.off = v), go())));
   pjBind(root, 'extra', v => ((st.extra = Math.min(v, b.debt)), go()), t => num(t, v => ((st.extra = Math.min(v, b.debt)), go())));
   if (!b.annuity) {
-    $('#pj_rate', root).oninput = e => num(e.target.value, v => fromUnit(v) <= 100 && ((st.rate = fromUnit(v)), go()));
+    $('#pj_rate', root).oninput = e => num(e.target.value, v => fromUnit(v) <= 100 && ((st.rate = fromUnit(v)), go()), parseAmount);
     $$('[data-pjr]', root).forEach(x => (x.onclick = () => ((st.rate = Math.max(0, Math.round((st.rate + +x.dataset.pjr) * 1e4) / 1e4)), go())));
     $('#pjRate0', root).onclick = () => ((st.rate = b.rate), go());
   } else {
@@ -343,7 +362,7 @@ function pjLoanCard(p, box) {
           go();
         }),
     );
-    $('#pjFee', root).oninput = e => num(e.target.value, v => ((st.fee = Math.min(v, 20)), go()));
+    $('#pjFee', root).oninput = e => num(e.target.value, v => ((st.fee = Math.min(v, 20)), go()), parseAmount);
   }
   $$('[data-pjlock]', root).forEach(x => (x.onclick = () => ((st.lock = x.dataset.pjlock), go())));
   $('#pjReset', root).onclick = () => {
@@ -358,7 +377,7 @@ function pjLoanCard(p, box) {
     };
   if (b.trial) {
     const again = () => {
-      st.amount = parseAmount($('#pjAmount', root).value) || 0;
+      st.amount = pjAmt($('#pjAmount', root).value) || 0;
       st.years = Math.min(50, Math.max(1, parseAmount($('#pjYears', root).value) || 30));
       st.sig = '';
       PJ.loan.set(key, st);
@@ -606,7 +625,7 @@ function pjAmSVG(p, z, main, bad, good, W, H) {
     <line x1="${X(back)}" x2="${X(back)}" y1="${pt}" y2="${H - pb}" stroke="currentColor" opacity=".35" stroke-dasharray="2 3"/><text x="${X(back) + 3}" y="${pt + 8}" font-size="10" fill="currentColor" opacity=".7">${L('bugün', 'today')}</text>
     ${main.full ? `<circle cx="${X(back + main.full)}" cy="${Y(1)}" r="6" fill="${PJ_C.ok}" stroke="var(--card)" stroke-width="2"/>` : ''}</svg>`;
 }
-/** Amortisman sayfasının üstündeki kart */
+/** Amortisman sayfasının altındaki kart */
 function pjAmCard(p, box, z, o, R) {
   if (!R && p.currency !== o.unit) return void (box.innerHTML = `<section class="card pj"><h3>${L('Projeksiyon', 'Projection')}</h3><p class="small muted">${L('Bugünün kuru alınamadı; internet gelince açılır.', 'Today’s rate is missing; available when online.')}</p></section>`);
   const def = pjAmDefaults(p),
@@ -725,8 +744,8 @@ function pjAmCard(p, box, z, o, R) {
       drawAll();
     });
   };
-  const num = (t, fn, neg) => {
-      const v = parseAmount(t);
+  const num = (t, fn, neg, read = parseAmount) => {
+      const v = read(t);
       if (Number.isFinite(v) && (neg || v >= 0)) fn(v);
     },
     set = (k, v) => {
@@ -748,7 +767,8 @@ function pjAmCard(p, box, z, o, R) {
       $('#pjNeed', root).hidden = true;
       set('rent', v);
     };
-  pjBind(root, 'rent', setRent, t => num(t, setRent));
+  pjTyping(root, go);
+  pjBind(root, 'rent', setRent, t => num(t, setRent, false, pjAmt));
   pjBind(root, 'raise', v => ((st.rAuto = false), set('raise', v)), t => num(t, v => v <= 200 && ((st.rAuto = false), set('raise', v))));
   pjBind(root, 'vac', v => set('vac', v), t => num(t, v => set('vac', Math.min(365, v))));
   $('#pjAuto', root).onchange = e => {
@@ -763,8 +783,8 @@ function pjAmCard(p, box, z, o, R) {
     solve();
     go();
   };
-  $('#pjCost', root).oninput = e => num(e.target.value, v => set('cost', v));
-  $('#pjOther', root).oninput = e => num(e.target.value, v => set('other', v));
+  $('#pjCost', root).oninput = e => num(e.target.value, v => set('cost', v), false, pjAmt);
+  $('#pjOther', root).oninput = e => num(e.target.value, v => set('other', v), false, pjAmt);
   $('#pjVg', root).oninput = e => num(e.target.value, v => Math.abs(v) <= 50 && set('vg', v), true);
   $('#pjMore', root).ontoggle = e => (st.open = e.target.open);
   for (const [id, k] of [['pjBasis', 'basis'], ['pjVb', 'vb'], ['pjFx', 'fx']]) $$(`#${id} [data-v]`, root).forEach(b => (b.onclick = () => set(k, b.dataset.v)));

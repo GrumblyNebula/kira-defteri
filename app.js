@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.44.1';
+const APP_VERSION = '0.45.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -435,7 +435,7 @@ const Rates = {
 // ---------------- Dönem ----------------
 const S = {
   view: 'ozet',
-  taxOwner: ['o1', 'o2'].includes(store('taxOwner')) ? store('taxOwner') : 'legacy',
+  taxOwners: store('taxOwners') || {},
   period: store('period') || { kind: 'cal', year: new Date().getFullYear() },
   propId: store('lastHome') || null,
   monthIdx: null,
@@ -788,7 +788,7 @@ const Forecast = {
           monthly,
         };
         store('forecast', this.data);
-        if (['kayit', 'ozet'].includes(S.view) && $('#modal').classList.contains('hidden')) render();
+        if (['kayit', 'ozet'].includes(S.view) && $('#modal').classList.contains('hidden')) softRender();
       } catch (e) {
         console.warn('Kur tahmini alınamadı', e);
       } finally {
@@ -926,9 +926,36 @@ function fitKeyboard() {
   m.style.height = on ? v.height + 'px' : '';
   m.style.bottom = on ? 'auto' : '';
   document.documentElement.style.setProperty('--kb', (on ? kb : 0) + 'px');
+  settleBars();
+}
+/** iPhone: klavye kapandıktan sonra ekran kaymış kalabiliyor; sabit çubuklar da onunla yukarı kayıyor.
+    Önce sayfayı bir piksel oynatıp düzelttir, yine kaymışsa çubukları kayma kadar geri indir. */
+const barShift = () => {
+  const v = window.visualViewport,
+    typing = !!document.activeElement?.matches?.('input, textarea, select');
+  if (!v || v.scale > 1.05 || (typing && window.innerHeight - v.height > 80)) return 0;
+  return v.offsetTop > 1 ? Math.round(v.offsetTop) : 0;
+};
+const setBars = px => {
+  document.documentElement.style.setProperty('--vv', px + 'px');
+  document.documentElement.classList.toggle('vv-shift', px > 0);
+};
+let barTimer = 0;
+function settleBars(nudge = false) {
+  clearTimeout(barTimer);
+  if (!barShift()) setBars(0);
+  barTimer = setTimeout(() => {
+    if ((nudge || barShift()) && !document.body.classList.contains('modal-active') && !document.activeElement?.matches?.('input, textarea, select')) {
+      const y = window.scrollY;
+      window.scrollTo(0, y > 0 ? y - 1 : 1);
+      window.scrollTo(0, y);
+    }
+    requestAnimationFrame(() => setBars(barShift()));
+  }, 350);
 }
 window.visualViewport?.addEventListener('resize', fitKeyboard);
 window.visualViewport?.addEventListener('scroll', fitKeyboard);
+if (window.visualViewport && matchMedia('(pointer: coarse)').matches) document.addEventListener('focusout', e => e.target.matches?.('input, textarea') && settleBars(true));
 function openModal(html, onMount) {
   const m = $('#modal');
   $('#modalBody').innerHTML = html;
@@ -1014,7 +1041,24 @@ async function deliver(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/** Sayfadaki bir kutuya yazılıyor ya da kaydırıcı tutuluyor mu */
+function editingView() {
+  const v = $('#view'),
+    a = document.activeElement;
+  return (
+    (v.contains(a) && a.matches('textarea, input:not([type=range], [type=checkbox], [type=radio], [type=file], [type=button])')) ||
+    !!$('input[type=range][data-hold="1"]', v)
+  );
+}
+let softTimer = 0;
+/** Arka plan işleri (eşitleme, kur) için çizim: yazılan kutuyu silmesin, klavyeyi kapatmasın; iş bitince çizer */
+function softRender() {
+  clearTimeout(softTimer);
+  if (editingView() || !$('#modal').classList.contains('hidden')) softTimer = setTimeout(softRender, 1000);
+  else render();
+}
 function render() {
+  clearTimeout(softTimer);
   drawnRev = dataRev;
   document.documentElement.dataset.countryAccent = store('countryAccent') === false ? 'off' : 'on';
   cleanupCardDrag();
@@ -1056,7 +1100,11 @@ function render() {
     vergi: viewVergi,
     hatirlat: viewHatirlat,
   })[S.view]();
-  if (S.view === 'ozet') financeSummary(v);
+  if (S.view === 'ozet') {
+    financeSummary(v);
+    Simple.ozetEnd();
+  }
+  Simple.after();
   const rem = $('[data-view="hatirlat"]');
   $('.notice-dot', rem)?.remove();
   rem.insertAdjacentHTML('beforeend', noticeBadge(actionNotices().length));
@@ -1352,6 +1400,7 @@ function viewOzet() {
   };
   $$('[data-rem]').forEach(x => (x.onclick = () => openReminder(x.dataset.rem)));
   bindOzetNotes();
+  Simple.ozet(all, due, scopeName, proj);
   bindDuplicateAlert();
   AppIcons.bindFirstRun();
 }
@@ -1856,6 +1905,13 @@ function viewProperty() {
       }),
   );
   $('#fab').hidden = true;
+  Simple.property(
+    p,
+    yearMode,
+    sums(D.tx.filter(t => t.propertyId === p.id && !t.pending && t.amount != null && !Categories.isAcq(t) && (yearMode ? months.some(m => t.date.startsWith(ymKey(m.y, m.m))) : t.date.startsWith(k)))),
+    planned.filter(x => x.dueDate <= todayISO(p)).length + list.filter(t => t.pending && t.date <= todayISO(p)).length,
+    mo,
+  );
   $('#fab').onclick = () => {
     const t = todayISO(p);
     const date = yearMode || t.startsWith(k) ? t : `${k}-01`;
@@ -2582,6 +2638,7 @@ function txForm(init, opts = {}) {
           toast('Silindi');
           render();
         };
+      Simple.txForm(el);
     },
   );
 }
@@ -3271,6 +3328,37 @@ function propertyOptions(properties = D.props, selected) {
     .join('');
 }
 
+/** Rapor etiketi: seçilen kişinin ya da ikisinin adı (ad girilmemişse boş) */
+function taxpayerName(owner) {
+  const n = ownerNames();
+  return owner === 'joint' ? [n.o1, n.o2].filter(Boolean).join(L(' ve ', ' and ')) : n[owner];
+}
+function taxWhoNote(country, owner) {
+  if (country === 'US')
+    return owner === 'joint'
+      ? L('Ortak beyan: evler bölünmeden tek raporda toplanır.', 'Joint return: homes are reported whole, in one report.')
+      : L('Yalnız bu kişinin payı. Ortak beyan için "İkimiz"i seç.', 'This person’s share only. Choose “Both” for a joint return.');
+  return owner === 'joint'
+    ? L('İkinizin toplamı. Beyan için kişi seç: herkes kendi payını ayrı bildirir.', 'Your combined total. Pick a person for the return: each files their own share.')
+    : L('Gelir ve giderlerin yalnız bu kişinin payına düşen kısmı.', 'Only this person’s share of income and expenses.');
+}
+/** Ev adının yanındaki pay; dönem içinde değiştiyse son hali */
+function taxShareTag(p, owner, country, period) {
+  const s = ownershipShare(p, periodRange(period.kind, period.year).end, owner, country);
+  return s === null ? ` <span class="tag warn">${L('pay yok', 'no share')}</span>` : s === 1 && owner === 'joint' ? '' : ` <span class="tag">${ownPct(s * 100)}</span>`;
+}
+/** İki kişinin payı yan yana (en az bir evin payı girildiyse) */
+function taxPeopleHTML(properties, currency, reportFor, total) {
+  if (!properties.some(p => p.ownership?.length)) return '';
+  const cols = ['o1', 'o2', 'joint'].map(k => ({ k, rows: reportFor(k).rows })),
+    gap = cols[0].rows.some(r => r.share === null),
+    whole = v => fmtNum(Math.round(v)).replace(/[,.]00$/, ''), // dar ekrana sığsın; kuruşlar Excel'de
+    line = (label, fn) => `<tr><td>${label}</td>${cols.map(c => `<td class="num">${whole(fn(c.rows))}</td>`).join('')}</tr>`;
+  return `<div class="card tax-people"><h3>${L('Kişi kişi', 'Person by person')} <span class="small muted">${esc(currency)}</span></h3><div class="tax-scroll"><table class="year-table"><thead><tr><th></th>${cols.map(c => `<th class="num">${esc(ownerName(c.k))}</th>`).join('')}</tr></thead><tbody>
+    ${line(L('Gelir', 'Income'), r => total('in', r))}${line(L('Gider', 'Expense'), r => total('out', r))}${line(L('Fark', 'Difference'), r => Money.add(total('in', r), -total('out', r)))}${line(L('Ödenen vergi', 'Tax paid'), r => total('foreign-tax', r))}</tbody></table></div>
+    ${gap ? `<p class="small late">${L('Bazı evlerin payı girilmemiş; kişilerin toplamı eksik.', 'Some homes have no share; the per-person totals are incomplete.')}</p>` : ''}</div>`;
+}
+
 function viewVergi() {
   const jurisdiction = S.taxCountry || 'AU';
   const profile = RentalTax.profiles[jurisdiction];
@@ -3296,24 +3384,21 @@ function viewVergi() {
       ? { ...entry, documentPath: `${document.path}/${document.filename}`, documentId: document.id }
       : entry;
   });
-  const data = RentalTax.report(
-    properties,
-    entries,
-    jurisdiction,
-    year,
-    S.loanMode || undefined,
-    S.onlyVerified || false,
-    S.taxOwner || 'legacy',
-  );
-  const total = type =>
-    data.rows
+  // Kimin raporu: ülke başına hatırlanır, başta ikisinin toplamı
+  const owner = ['o1', 'o2'].includes(S.taxOwners[jurisdiction]) ? S.taxOwners[jurisdiction] : 'joint';
+  const reportFor = who => RentalTax.report(properties, entries, jurisdiction, year, S.loanMode || undefined, S.onlyVerified || false, who);
+  const data = reportFor(owner);
+  const taxpayer = S.taxpayer ?? taxpayerName(owner);
+  const noShare = [...new Map(data.rows.filter(r => r.share === null).map(r => [r.property.id, r.property.name])).values()];
+  const total = (type, rows = data.rows) =>
+    rows
       .filter(row => row.type === type && row.reportingAmount !== null)
       .reduce((sum, row) => sum + Math.round(row.reportingAmount * 100), 0) / 100;
   const missing = data.rows.filter(
     row => row.reportingAmount === null || row.monthOnly || row.rateEst || row.interestReview,
   );
   $('#view').innerHTML =
-    `<div class="record-heading"><h2>Vergi hazırlığı</h2><button class="btn small" id="taxOwnership">${L('Sahiplik oranları', 'Ownership')}</button></div>
+    `<div class="record-heading"><h2>Vergi hazırlığı</h2><button class="btn small" id="taxOwnership">${L('Kişiler ve paylar', 'People and shares')}</button></div>
     <div class="home-cards tax-countries">${Object.entries(RentalTax.profiles)
       .map(
         ([code, item]) => `
@@ -3323,14 +3408,17 @@ function viewVergi() {
       </button>`,
       )
       .join('')}</div>
-    <div class="card grid">
+    <div class="tax-who"><div class="seg" id="taxWho" role="group" aria-label="${L('Kimin raporu', 'Whose report')}">${['o1', 'o2', 'joint'].map(k => `<button type="button" data-who="${k}" class="${k === owner ? 'on' : ''}" aria-pressed="${k === owner}">${esc(ownerName(k))}</button>`).join('')}</div>
+      <p class="small muted">${taxWhoNote(jurisdiction, owner)}</p></div>
+    ${noShare.length ? `<div class="alert"><div>${L('Payı girilmemiş evler', 'Homes without a share')}: <b>${noShare.map(esc).join(', ')}</b></div><button class="btn small" id="taxShares">${L('Payları gir', 'Enter shares')}</button></div>` : ''}
+    <div class="card grid" id="taxCard">
       <div class="fields2">
         <label class="fld"><span>${profile.kind === 'fy' ? 'Mali yılın bitiş yılı' : 'Takvim yılı'}</span><input class="inp" id="taxYear" type="text" inputmode="numeric" pattern="[0-9]*" value="${year}"></label>
         <p class="small muted">${profile.kind === 'fy' ? `1 Temmuz ${year - 1} – 30 Haziran ${year}` : `1 Ocak – 31 Aralık ${year}`}</p>
       </div>
-      ${field('taxOwner', 'Mükellef|Taxpayer', S.taxOwner || 'legacy', { legacy: 'Mevcut rapor payı|Legacy report share', o1: ownerName('o1'), o2: ownerName('o2') })}<label class="fld"><span>${L('Rapor etiketi (isteğe bağlı)', 'Report label (optional)')}</span><input class="inp" id="taxpayer" value="${esc(S.taxpayer || '')}" placeholder="Örn. adın"></label>${data.rows.some(r => r.share === null) ? '<div class="alert">' + L('Tarihsel sahiplik oranı eksik. Raporu indirmeden önce oranları girin.', 'Missing historical ownership. Set shares before export.') + '</div>' : ''}
+      <label class="fld"><span>${L('Rapor etiketi (isteğe bağlı)', 'Report label (optional)')}</span><input class="inp" id="taxpayer" value="${esc(taxpayer)}" placeholder="Örn. adın"></label>
       <fieldset class="tax-homes"><legend>Rapora dahil evler</legend>
-        ${eligible.map(p => `<label><input type="checkbox" data-tax-home value="${esc(p.id)}" ${selected.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<span class="muted">Bu ülke için ev bulunamadı.</span>'}
+        ${eligible.map(p => `<label><input type="checkbox" data-tax-home value="${esc(p.id)}" ${selected.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}${taxShareTag(p, owner, jurisdiction, data.period)}</label>`).join('') || '<span class="muted">Bu ülke için ev bulunamadı.</span>'}
       </fieldset>
       ${field('taxmode', 'Kredi görünümü|Loan reporting', { ...S }.loanMode || 'interest', { interest: 'Yalnız faiz|Interest only', principal: 'Yalnız anapara|Principal only', all: 'Toplam nakit çıkışı|Cash outflow', split: 'Ayrıntılı|Split' })}
       ${jurisdiction === 'AU' ? `<label class="mlcheck"><input type="checkbox" id="verifiedOnly" ${S.onlyVerified ? 'checked' : ''}> ${L('Yalnız banka doğrulamalı mortgage faizini göster', 'Only bank-verified mortgage interest')}</label>` : ''}
@@ -3356,6 +3444,7 @@ function viewVergi() {
           `<div class="card stat"><div class="lbl">${label}</div><div class="val">${fmtNum(total(type))}</div></div>`,
       )
       .join('')}</div>
+    ${taxPeopleHTML(properties, profile.currency, reportFor, total)}
     ${
       missing.length
         ? `<div class="card tax-review"><h3>İncelenecek kayıtlar · ${missing.length}</h3>
@@ -3381,13 +3470,16 @@ function viewVergi() {
         .join('')}</div></div>`
         : ''
     }`;
-  $('#taxOwnership').onclick = () => ownershipForm(eligible);
-  ml('taxOwner').onchange = () => {
-    S.taxOwner = mv('taxOwner');
-    store('taxOwner', S.taxOwner);
-    S.taxpayer = S.taxOwner === 'legacy' ? '' : ownerName(S.taxOwner);
-    render();
-  };
+  $('#taxOwnership').onclick = () => ownershipForm(byUse(D.props.filter(isRental)));
+  if ($('#taxShares')) $('#taxShares').onclick = $('#taxOwnership').onclick;
+  $$('[data-who]').forEach(b => {
+    b.onclick = () => {
+      S.taxOwners = { ...S.taxOwners, [jurisdiction]: b.dataset.who };
+      store('taxOwners', S.taxOwners);
+      S.taxpayer = null;
+      render();
+    };
+  });
   ml('taxmode').onchange = () => {
     S.loanMode = mv('taxmode');
     render();
@@ -3404,6 +3496,7 @@ function viewVergi() {
       S.taxCountry = button.dataset.jurisdiction;
       S.taxHomes = null;
       S.taxYear = null;
+      S.taxpayer = null;
       render();
     };
   });
@@ -3433,16 +3526,18 @@ function viewVergi() {
       }
     };
   });
+  Simple.tax(owner);
+  const label = () => S.taxpayer ?? taxpayer;
   const reportName = () =>
-    `${profile.label} - ${KiraExport.periodLabel(data.period)}${S.taxpayer?.trim() ? ' - ' + safeName(S.taxpayer) : ''}`;
+    `${profile.label} - ${KiraExport.periodLabel(data.period)}${label().trim() ? ' - ' + safeName(label()) : ''}`;
   $('#taxExport').onclick = () =>
-    deliver(RentalTax.workbook(data, S.taxpayer || '').toBlob(), `${reportName()}.xlsx`);
+    deliver(RentalTax.workbook(data, label()).toBlob(), `${reportName()}.xlsx`);
   $('#taxBundle').onclick = async event => {
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = 'Paket hazırlanıyor…';
     try {
-      const blob = RentalTax.workbook(data, S.taxpayer || '').toBlob();
+      const blob = RentalTax.workbook(data, label()).toBlob();
       const files = [{ name: `${reportName()}.xlsx`, data: new Uint8Array(await blob.arrayBuffer()) }];
       const skipped = [];
       let totalBytes = blob.size;
@@ -3794,6 +3889,7 @@ function viewAyar() {
         <option value="glass-light">Cam · gündüz</option>
         <option value="glass-dark">Cam · gece</option>
       </select></label>
+      ${Simple.settingsHTML()}
       <label class="fld"><span>Dil / Language</span>
       <select class="sel" id="aLang" data-no-i18n>
         <option value="tr">Türkçe</option>
@@ -3818,6 +3914,7 @@ function viewAyar() {
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
     ${AppIcons.settingsHTML()}
     <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+  Simple.bindSettings();
   $('#aHomeTZ').onchange = e => {
     store('homeTZ', e.target.value || null);
     toast(L('Saat dilimi kaydedildi', 'Time zone saved'));
@@ -5150,7 +5247,7 @@ function refreshStatus(rerender = false) {
       c.innerHTML = pcloudCardHTML();
       bindPcloudCard();
     }
-  } else if (rerender && D.props.length) render();
+  } else if (rerender && D.props.length) softRender();
 }
 
 // ---------------- Başlat ----------------
@@ -5252,7 +5349,7 @@ async function fillMissingRates({ quiet = true } = {}) {
     if (count) {
       await loadAll();
       Sync.schedule();
-      if ($('#modal').classList.contains('hidden')) render();
+      if ($('#modal').classList.contains('hidden')) softRender();
     }
   }
   if (!quiet)

@@ -146,6 +146,7 @@ function yearsView(p, box, zc) {
   }
   if ($('#yrCost', box)) $('#yrCost', box).onclick = () => purchaseForm(p);
   $$('#yrUnit button', box).forEach(b => (b.onclick = () => (setInvPrefs({ unit: b.dataset.u }), render())));
+  Simple.years(z);
 }
 
 /* ---------- Genel: barınma hizmeti / vazgeçilen kira ve peşinat kaynağı ---------- */
@@ -171,7 +172,7 @@ function shelterHTML(p, z, unit) {
     ratio = z.outTotal > 0 ? (z.gotTotal + r.unit) / z.outTotal : null;
   return `<div class="section-title">${title} <small class="muted">${L('tahmini', 'estimate')}</small></div><div class="card" id="shelter">
     <h2 class="big-number">≈ ${fmtUnit(mkRound(r.unit), unit)}</h2>
-    <p class="small">${own ? L(`Bu evde oturmayıp benzerini kiralasan bugüne kadar ödeyeceğin kira (${pjSpan(r.months.length)}).`, `Rent you would have paid for a similar home so far (${pjSpan(r.months.length)}).`) : L(`Akraba otururken alınmayan piyasa kirası (${pjSpan(r.months.length)}).`, `Market rent not collected while relatives lived here (${pjSpan(r.months.length)}).`)}</p>
+    <p class="small">${own ? L(`Bu evde oturmayıp benzerini kiralasan bugüne kadar ödeyeceğin kira (${pjSpan(r.months.length)}).`, `Rent you would have paid for a similar home so far (${pjSpan(r.months.length)}).`) : L(`Aile kullanımı süresince alınmayan piyasa kirası (${pjSpan(r.months.length)}).`, `Market rent not collected during family use (${pjSpan(r.months.length)}).`)}</p>
     ${ratio !== null ? `<p class="small">${L(`Bunu da gelir saysan amortisman <b>%${Math.round((z.ratio || 0) * 100)} → %${Math.round(ratio * 100)}</b> olurdu.`, `Counting it as income, payback would be <b>${Math.round((z.ratio || 0) * 100)}% → ${Math.round(ratio * 100)}%</b>.`)}</p>` : ''}
     <details class="more"><summary>${L('Yıl yıl', 'Year by year')}</summary>${Object.entries(yrs).map(([y, x]) => `<div class="spread small"><span>${y}${x.n < 12 ? ` · ${x.n} ${L('ay', 'mo')}` : ''}${x.est ? ` <span class="muted">*</span>` : ''}</span><span>${unit === p.currency ? '' : `${fmtUnit(x.u, unit)} · `}${L('ayda', 'monthly')} ${mkMoney(x.v / x.n, p.currency)}</span></div>`).join('')}${estShare > 0.001 ? `<p class="small muted">* ${L('Bölge kira endeksinin olmadığı aylar: ülke geneli kira endeksiyle, daha kaba tahmin.', 'Months without a regional rent index: a rougher nationwide estimate.')}</p>` : ''}</details>
     <p class="small muted">${L('Gelir kaydı değildir; yukarıdaki toplamlara ve vergiye girmez.', 'Not an income entry; excluded from the totals above and from tax.')}</p></div>`;

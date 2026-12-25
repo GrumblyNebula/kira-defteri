@@ -321,7 +321,7 @@ function rateLabel(l, internal) {
     u = rateUnit(l),
     m = fmtRate(b.m) + mt(' aylık| monthly'),
     y = fmtRate(b.y) + mt(' yıllık| annual');
-  return u === 'm' ? `${m} · <span class="muted">${y}</span>` : `${y} · <span class="muted">${m}</span>`;
+  return u === 'm' ? `${m} · ${y}` : `${y} · ${m}`;
 }
 /** Kullanıcının girdiği oranı (seçili birimde) iç değere çevir */
 function rateFromUnit(model, unit, value) {

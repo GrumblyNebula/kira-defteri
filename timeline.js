@@ -49,7 +49,7 @@ function gapForm(p, g) {
     ${g.prev ? ms('Çıkan|Left', esc(nm(g.prev))) : ''}${g.next ? ms('Giren|Moved in', esc(nm(g.next))) : ''}
     ${g.loss ? ms('Yaklaşık kira kaybı|Estimated lost rent', '≈ ' + fmtMoney(g.loss, p.currency).replace(/[,.]00(?=\D*$)/, '')) : ''}
     <p class="small muted">${g.open ? L('Kontrat girilmemiş de olabilir. ', 'A lease may not have been entered. ') : ''}${L('Kira kaybı bilgi içindir, toplamlara girmez.', 'Lost rent is informational only.')}</p>
-    <button type="button" class="btn block" id="gapLease">+ ${L('Bu tarihlere sözleşme gir', 'Add a lease for these dates')}</button><button type="button" class="btn block" id="gapStay">${L('Boş değildi: biz ya da akraba oturdu', 'Not vacant: we or relatives lived here')}</button>
+    <button type="button" class="btn block" id="gapLease">+ ${L('Bu tarihlere sözleşme gir', 'Add a lease for these dates')}</button><button type="button" class="btn block" id="gapStay">${L('Boş değildi: malik ya da aile kullanımı', 'Not vacant: owner-occupied or family use')}</button>
     <label class="fld"><span>${L('Neden boştu? · isteğe bağlı', 'Why was it vacant? · optional')}</span><textarea class="inp" id="ml_gapNote" rows="2" maxlength="3000" placeholder="${L('Örn. boya yapıldı, ilan 2 ay kaldı', 'E.g. painted, listed for 2 months')}">${esc(g.note)}</textarea></label>
     <div class="row formfoot">${mb('exit', 'Vazgeç|Cancel')}${mb('gapOk', 'Kaydet|Save', 'primary')}</div></div>`,
     root => {

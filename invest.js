@@ -556,7 +556,7 @@ async function invPrepare() {
         if (r) invRateMap.set(d, { d: r.d, USD: r.USD, TRY: r.TRY });
       }),
     );
-  if (ExtraData._tried !== todayISO()) ExtraData.refresh().then(() => (['yatirim', 'amort'].includes(S.view) && !$('#pjBox')?.contains(document.activeElement) ? render() : 0));
+  if (ExtraData._tried !== todayISO()) ExtraData.refresh().then(() => (['yatirim', 'amort'].includes(S.view) ? softRender() : 0));
   return invRates.r;
 }
 /** Alttaki "Yatırım" sekmesi: evlerin karşılaştırması ve toplamlar */
@@ -587,6 +587,7 @@ function viewYatirim() {
       )}`
       : `<div class="card empty">${L('Henüz hesaplanacak kayıt yok. Evlerin alış bilgilerini ve kayıtlarını girdikçe burası dolar.', 'Nothing to calculate yet. Fill in purchases and entries.')}</div>`;
     $$('[data-amort]').forEach(b => (b.onclick = () => openAmort(b.dataset.amort)));
+    Simple.yatirim(rows, tOut, tGot, o);
   });
 }
 function openAmort(id) {
@@ -608,7 +609,7 @@ function viewAmort() {
   const v = $('#view'),
     land = useOf(p) === 'land',
     years = !land && store('amView') === 'years';
-  v.innerHTML = `<div class="prop-head"><button class="back-btn" id="amBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>${esc(p.name)} · ${L('Amortisman', 'Payback')}</h2><div class="seg inv-seg two" id="amMode"><button type="button" data-am="all" class="${years ? '' : 'on'}">${L('Genel', 'Overall')}</button><button type="button" data-am="years" class="${years ? 'on' : ''}">${L('Yıllar', 'Years')}</button></div>${years ? '' : invControlsHTML()}<div id="pjBox"></div><div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  v.innerHTML = `<div class="prop-head"><button class="back-btn" id="amBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>${esc(p.name)} · ${L('Amortisman', 'Payback')}</h2><div class="seg inv-seg two" id="amMode"><button type="button" data-am="all" class="${years ? '' : 'on'}">${L('Genel', 'Overall')}</button><button type="button" data-am="years" class="${years ? 'on' : ''}">${L('Yıllar', 'Years')}</button></div>${years ? '' : invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div><div id="pjBox"></div>`;
   $$('#amMode button').forEach(b => (b.onclick = () => (store('amView', b.dataset.am), render())));
   $('#amBack').onclick = () => (history.state?.app && history.state.depth > 1 ? history.back() : ((S.view = 'yatirim'), (S.propOpen = null), render()));
   if (land) $('#amMode').remove();
@@ -652,13 +653,14 @@ function viewAmort() {
       ${o.value ? `<div class="spread small muted"><span>${L('+ bugünkü değer', '+ current value')}</span><span>${z.value != null ? fmtUnit(z.value, o.unit) : L('değer girilmedi', 'no valuation')}</span></div>` : ''}
       <div class="spread"><span>${gap >= 0 ? L('Kâr', 'Gain') : L('Açık', 'Gap')}</span><b class="${gap >= 0 ? 'pos' : 'neg'}">${fmtUnit(gap, o.unit)}</b></div>
       ${pb ? `<div class="small muted">${pb}</div>` : ''}</div></div>
-      <div class="section-title">${L('Birikimli', 'Cumulative')}</div><div class="card">${cumulativeSVG(z)}</div>
-      <div class="section-title">${L('Para nereye gitti', 'Where the money went')}</div><div class="card">${breakdownHTML(z) || `<p class="small muted">${L('Gider kaydı yok.', 'No spending recorded.')}</p>`}</div>
       <div class="section-title">${L('Dört birimde dönüş', 'Return in four units')}</div><div class="card">${unitsHTML(all)}<p class="small muted">${L('Çizgi %100: başa baş. Her birim kendi gününün kuruyla hesaplanır.', 'Line = 100% (break-even). Each unit uses that day’s rate.')}</p></div>
+      <div class="section-title">${L('Para nereye gitti', 'Where the money went')}</div><div class="card">${breakdownHTML(z) || `<p class="small muted">${L('Gider kaydı yok.', 'No spending recorded.')}</p>`}</div>
+      <div class="section-title">${L('Birikimli', 'Cumulative')}</div><div class="card">${cumulativeSVG(z)}</div>
       ${shelterHTML(p, z, o.unit)}${fundsCardHTML(p, z, o.unit, R)}
       ${z.loans.length ? `<div class="section-title">${L('Kredi', 'Loan')}</div><div class="card">${loanFillHTML(p, z)}</div>` : ''}
       ${invDataNotes([z], o)}
       <p class="small muted">${L('Elimizden çıkan: alış ödemeleri, alış masrafları, giderler ve ödenen taksitler (her biri kendi gününün kuruyla) + bugün kapatırsak kalan anapara (bugünün kuruyla). Elimize geçen: gelirler, isteğe bağlı bugünkü değer (bugünün kuruyla).', 'Spent: purchase payments, purchase costs, expenses and loan repayments (each at its day’s rate) + remaining principal if closed today (today’s rate). Received: income, optionally the current value (today’s rate).')}</p>`;
+    Simple.amort(p, z, o);
   });
 }
 

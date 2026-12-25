@@ -31,9 +31,9 @@ const marketOf = p => {
   const m = p.market && typeof p.market === 'object' ? p.market : {};
   return { ...m, idx: { rent: {}, sale: {}, ...(m.idx || {}) }, comps: m.comps || [], est: m.est || [] };
 };
-/** Oturma dönemleri: kind self (kendimiz) | rel (akraba); to boşsa sürüyor */
+/** Oturma dönemleri: kind self (malik) | rel (aile); to boşsa sürüyor */
 const staysOf = p => [...(Array.isArray(p.stays) ? p.stays : [])].sort((a, b) => a.from.localeCompare(b.from));
-const STAY_KINDS = { self: 'Kendimiz oturduk|We lived here', rel: 'Akraba oturdu|Relatives lived here' };
+const STAY_KINDS = { self: 'Malik kullanımı|Owner-occupied', rel: 'Aile kullanımı|Family use' };
 const monthlyOf = x => (x.per === 'w' ? x.amount * WEEKS_PER_MONTH : x.amount);
 
 const Market = {

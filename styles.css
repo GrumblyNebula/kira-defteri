@@ -4442,3 +4442,140 @@ body.tl-open {
 .section-title small {
   font-weight: 400;
 }
+
+/* Vergi: kimin raporu, kişi kişi tablo, pay formu */
+.tax-who .seg,
+.seg.own-quick {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stats .val {
+  font-size: clamp(13px, 3.7vw, 17px);
+}
+.tax-who {
+  margin: 0 0 12px;
+}
+.tax-who .seg button,
+.own-quick button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tax-who p {
+  margin: 6px 2px 0;
+}
+.tax-people {
+  margin-top: 12px;
+}
+.tax-scroll {
+  overflow-x: auto;
+}
+.tax-people th.num {
+  overflow-wrap: anywhere;
+}
+.own-row h4 {
+  margin: 0;
+}
+.own-quick {
+  margin: 8px 0;
+}
+.own-row .own-sum:empty {
+  display: none;
+}
+
+/* Basit görünüm */
+.sv-head {
+  margin: 8px 0 12px;
+}
+.sv-head p {
+  margin: 0 0 6px;
+}
+.sv-say {
+  font-size: 17px;
+  line-height: 1.45;
+}
+.sv-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px 14px;
+  margin: 10px 0 8px;
+}
+.sv-tiles span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sv-tiles b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.sv-full {
+  font-size: 13px;
+  padding-left: 0;
+}
+.sv-fold {
+  margin: 10px 0;
+  padding: 0;
+}
+.sv-fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+}
+.sv-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.sv-fold > summary::after {
+  content: '⌄';
+  flex: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+}
+.sv-fold[open] > summary::after {
+  transform: rotate(180deg);
+}
+.sv-fold > summary small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sv-body {
+  padding: 0 14px 14px;
+}
+.sv-body > .card,
+.sv-body > div > .card {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+}
+.sv-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ---- v0.44.2 ---- */
+.mlhero .fx-others {
+  color: #d7efff;
+}
+/* iPhone: klavyeden sonra kaymış kalan ekranda sabit çubuklar (app.js › settleBars) */
+.vv-shift :is(.topbar, .tabbar, .fab, .toast, .modal:not(.kb)) {
+  translate: 0 var(--vv, 0px);
+}
+/* Özet'teki kira şeridi: Sözleşmeler'deki aynı adlı satırın sütunlarını almasın (tutar kutudan taşıyordu) */
+.rent-strip .rent-row {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 3px 0;
+}
+.tax-review .btn {
+  flex: none;
+}

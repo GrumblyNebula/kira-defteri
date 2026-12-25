@@ -14,7 +14,7 @@ const RentalTax = (() => {
     year,
     mode = 'interest',
     onlyVerified = false,
-    owner = 'legacy',
+    owner = 'joint',
   ) {
     entries = entries.flatMap(t => {
       if (t.type !== 'out' || t.pending || mode === 'all') return [t];
@@ -58,6 +58,9 @@ const RentalTax = (() => {
               ? entry.rate
               : null;
         const share = ownershipShare(property, entry.date, owner, jurisdiction);
+        const cents = part => Math.round(entry.amount * rate * part * 100);
+        // İkinci kişiye kalan yazılır: iki kişinin toplamı ortak toplamla kuruşu kuruşuna tutar
+        const whole = owner === 'o2' && share !== null ? ownershipShare(property, entry.date, 'joint', jurisdiction) : null;
         return {
           ...entry,
           property,
@@ -68,7 +71,9 @@ const RentalTax = (() => {
             !!entry.interestReview ||
             (entry.loanId && entry.category === 'Kredi' && entry.interestVerified !== true),
           reportingAmount:
-            rate === null || share === null ? null : Math.round(entry.amount * share * rate * 100) / 100,
+            rate === null || share === null
+              ? null
+              : (whole === null ? cents(share) : cents(whole) - cents(ownershipShare(property, entry.date, 'o1', jurisdiction))) / 100,
         };
       })
       .filter(r => r.share !== 0)
