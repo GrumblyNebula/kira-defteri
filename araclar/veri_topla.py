@@ -2,6 +2,8 @@
   veri/enflasyon.json  enflasyon, ülke geneli ev fiyatı, IMF tahmini
   veri/piyasa.json     TCMB kira ve konut fiyat endeksleri (bütün bölgeler), TL mevduat faizi, ülke geneli kira endeksi
   veri/kira-sa.json    Güney Avustralya kira raporu (bütün suburb'lar)
+  veri/ev-sa.json      Adelaide ev satış fiyatları (bütün suburb'lar)
+  veri/zillow/334.json Zillow ev değeri ve kira endeksi (ABD'nin bütün ZIP'leri, ilk üç rakama göre dosyalara bölünür)
 Merkez Bankası verisi için depoda EVDS_API_KEY adlı GitHub Secret gerekir; yoksa o bölüm atlanır. Anahtar hiçbir yere yazılmaz.
 Yalnız Python'un kendi kütüphanesi kullanılır. Bir kaynak gelmezse eski verisi kalır ve durumu "ok: false" yazılır."""
 import csv
@@ -250,6 +252,67 @@ def sale_rows(result):
     return out
 
 
+# Zillow'un herkese açık ZIP dosyaları. Adı değişirse veri sayfasındaki bağlantılardan aranır
+ZILLOW = {
+    'h': ('zhvi/Zip_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv', 100),  # bütün evler, yüz dolar
+    'c': ('zhvi/Zip_zhvi_uc_condo_tier_0.33_0.67_sm_sa_month.csv', 100),  # daireler, yüz dolar
+    'r': ('zori/Zip_zori_uc_sfrcondomfr_sm_month.csv', 1),  # aylık kira, dolar
+}
+ZILLOW_FIRST = '2016-03'
+
+
+def zillow_months(cols, today):
+    """Dosya küçük kalsın: son 25 ay aylık, öncesi üç ayda bir"""
+    recent = key(idx(today.strftime('%Y-%m')) - 25)
+    return [m for m in cols if m >= ZILLOW_FIRST and (m >= recent or m[5:] in ('03', '06', '09', '12'))]
+
+
+def zillow_rows(lines, unit, today):
+    """CSV satırları → {ZIP: {ay: tamsayı}}. Dosya büyük olduğu için satır satır okunur"""
+    rows = csv.reader(lines)
+    head = next(rows)
+    at = {c[:7]: i for i, c in enumerate(head) if re.match(r'^\d{4}-\d{2}-\d{2}$', c)}
+    if 'RegionName' not in head or len(at) < 24:
+        raise ValueError('biçim değişmiş')
+    name, months, out = head.index('RegionName'), zillow_months(sorted(at), today), {}
+    for row in rows:
+        z = row[name].strip().zfill(5) if len(row) == len(head) else ''
+        if not re.match(r'^\d{5}$', z):
+            continue
+        t = {}
+        for m in months:
+            try:
+                v = float(row[at[m]])
+            except ValueError:
+                continue
+            if 0 < v < 1e9:
+                t[m] = round(v / unit)
+        if t:
+            out[z] = t
+    if len(out) < 1000:
+        raise ValueError(f'yalnız {len(out)} ZIP geldi')
+    return out
+
+
+def zillow_open(path):
+    base = 'https://files.zillowstatic.com/research/public_csvs/'
+
+    def lines(url):
+        req = urllib.request.Request(url, headers={'User-Agent': 'mulk-defteri-veri/1.0 (+github actions)', 'Accept': 'text/csv,*/*'})
+        return io.TextIOWrapper(urllib.request.urlopen(req, timeout=60), 'utf-8', 'replace', newline='')
+
+    try:
+        return lines(base + path)
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 404):
+            raise
+        name = path.split('/')[-1].replace('.', r'\.')
+        m = re.search(r'https://files\.zillowstatic\.com/[^"\'\s?]*' + name, get('https://www.zillow.com/research/data/'))
+        if not m:
+            raise
+        return lines(m.group(0))
+
+
 # ---------- Toplama ----------
 def load(path):
     try:
@@ -370,6 +433,46 @@ def sa_sales(now, fetch_page):
     return status
 
 
+def zillow(now, opener=zillow_open):
+    """Zillow ayda bir yeniler. Son ay değişmediyse dosyalara dokunulmaz (depo boş yere büyümesin)"""
+    folder = OUT.with_name('zillow')
+    info = load(folder / 'bilgi.json')
+    status, done, today = info.get('status', {}), info.get('last', {}), now.date()
+    got = {}
+
+    def fetch(t):
+        path, unit = ZILLOW[t]
+        with opener(path) as f:
+            got[t] = zillow_rows(f, unit, today)
+
+    step = runner(status, now)
+    for t, label in {'h': 'Zillow ev değeri', 'c': 'Zillow daire değeri', 'r': 'Zillow kira'}.items():
+        step(label, lambda t=t: fetch(t))
+    last = {**done, **{t: max(max(x) for x in v.values()) for t, v in got.items()}}
+    if got and last != done:
+        # Gelmeyen dizi eski dosyalardan korunur
+        for t in set(ZILLOW) - set(got):
+            old = {}
+            for f in folder.glob('[0-9][0-9][0-9].json'):
+                j = load(f)
+                for z, x in j.get('z', {}).items():
+                    if t in x:
+                        old[z] = {m: v for m, v in zip(j['m'], x[t]) if v}
+            got[t] = old
+        months = zillow_months(sorted({m for v in got.values() for x in v.values() for m in x}), today)
+        parts = {}
+        for t, v in got.items():
+            for z, x in v.items():
+                parts.setdefault(z[:3], {}).setdefault(z, {})[t] = [x.get(m, 0) for m in months]
+        for p, z in sorted(parts.items()):
+            folder.parent.mkdir(exist_ok=True)
+            dump(folder / f'{p}.json', {'app': 'mulk-defteri-zillow', 'at': now.isoformat(timespec='seconds'), 'src': 'Zillow Research (ZHVI, ZORI)', 'm': months, 'z': dict(sorted(z.items()))})
+        done = last
+    folder.parent.mkdir(exist_ok=True)
+    dump(folder / 'bilgi.json', {'last': done, 'status': status})
+    return status
+
+
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     market(now)
@@ -393,9 +496,10 @@ def main():
     if not any(s['ok'] for s in status.values()):
         raise SystemExit('Hiçbir kaynak gelmedi; dosya değiştirilmedi')
     dump(OUT, {'app': 'mulk-defteri-veri', 'at': now.isoformat(timespec='seconds'), 'status': status, 'series': series, 'hpi': hpi, 'imf': imf})
-    # En yavaş kaynaklar, diğerleri yazıldıktan sonra. Durumları uygulamada görünsün diye piyasa.json'a da eklenir
+    # Büyük ve yavaş kaynaklar, diğerleri yazıldıktan sonra. Durumları uygulamada görünsün diye piyasa.json'a da eklenir
+    extra = zillow(now)
     slow = patient_get()  # bekleme hakkı ikisine ortak: iş süre sınırına takılmasın
-    extra = {**sa_sales(now, slow), **sa_rent(now, slow)}
+    extra.update({**sa_sales(now, slow), **sa_rent(now, slow)})
     path = OUT.with_name('piyasa.json')
     j = load(path)
     if j:

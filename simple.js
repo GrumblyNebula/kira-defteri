@@ -39,8 +39,6 @@ const Simple = (() => {
     'Estimated equity': 'Yours after the debt',
     'Güncel piyasa değeri': 'Evin bugünkü değeri',
     'Current market value': 'What the home is worth today',
-    'Değerleme geçmişi': 'Eski değerler',
-    'Valuation history': 'Past values',
     Simülasyon: 'Deneme yap',
     Simulate: 'Try it out',
   };
@@ -173,7 +171,7 @@ const Simple = (() => {
   }
   function yatirim(rows, tOut, tGot, o) {
     if (!on || !rows.length) return;
-    head($('#view > h2'), [
+    head($('#view > .help-row, #view > h2'), [
       L(`Bütün evlere <b>${fmtUnit(tOut, o.unit)}</b> harcandı, <b>${fmtUnit(tGot, o.unit)}</b> karşılığı var.`, `<b>${fmtUnit(tOut, o.unit)}</b> was spent on all homes, <b>${fmtUnit(tGot, o.unit)}</b> is there in return.`),
       (o.value ? L('Karşılık: gelen kiralar ve evlerin bugünkü değeri.', 'In return: rent received plus what the homes are worth today.') : L('Karşılık: yalnız gelen kiralar.', 'In return: rent received only.')) +
         ' ' +
@@ -200,7 +198,7 @@ const Simple = (() => {
     else say = L(`Bu eve harcanan paranın <b>${pct(z.ratio)}</b> kadarı geri geldi.`, `<b>${pct(z.ratio)}</b> of the money spent on this home has come back.`);
     if (left > 0 && z.payback && z.payback !== 'done') say += L(` Böyle giderse tahminen <b>${inYear(z.payback.slice(0, 4))}</b> tamamlanır.`, ` At this pace it should be complete around <b>${z.payback.slice(0, 4)}</b>.`);
     head(
-      $('#amMode') || $('#view > h2'),
+      $('#amMode') || $('#view > .help-row, #view > h2'),
       [
         say,
         [
@@ -288,16 +286,20 @@ const Simple = (() => {
           : L('Yeni bir gelir ya da gider için "+ Kayıt"a dokun.', 'Tap “+ Entry” to add income or an expense.'),
     ]);
   }
-  function value(p, latest, debt) {
+  function value(p, latest, debt, tab) {
     if (!on) return;
     const m = v => whole(v, p.currency);
+    if (tab === 'rent')
+      return void head($('#view > .subhead'), [
+        L('Bu evi bugün kiraya versek <b>piyasada kaça gider</b>, burada o yazar. Aldığımız kira Sözleşmeler’dedir.', 'What this home <b>would rent for on the market today</b>. The rent we receive is under Leases.'),
+        L('Benzer bir evin kirasını duyunca "Kira değeri ekle"ye dokun.', 'Tap “Add rental value” when you hear what a similar home rents for.'),
+      ]);
     head($('#view > .subhead'), [
       latest
         ? L(`Bu evin değeri <b>${m(latest.amount)}</b> (${fmtDate(latest.date)}).`, `This home is worth <b>${m(latest.amount)}</b> (${fmtDate(latest.date)}).`) + (debt > 0.5 ? L(` Kredi borcu düşünce <b>${m(latest.amount - debt)}</b> kalıyor.`, ` After the loan, <b>${m(latest.amount - debt)}</b> is left.`) : '')
         : L('Evin bugünkü değeri henüz girilmemiş.', 'No current value has been entered yet.'),
       L('Emlakçıdan ya da ilanlardan yeni bir rakam duyunca "Değer ekle"ye dokun.', 'Tap “Add value” when you hear a new figure from an agent or listings.'),
     ]);
-    fold([$('#mkBox')], L('Kirası ve özellikleri', 'Rent and features'), L('Benzer evlerin kirası, oda sayısı, metrekare', 'Rent of similar homes, rooms, size'), 'mk');
   }
   function lease(p) {
     if (!on) return;

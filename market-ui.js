@@ -1,5 +1,5 @@
 /* Piyasa ekranları (v0.44): ev özellikleri, Değer sayfasındaki piyasa kirası kartı, benzer ilanlar, mahalle tablosu,
-   RentCast (ABD), Güney Avustralya suburb kira ve fiyatları, oturma dönemleri ve peşinat kaynakları. */
+   Güney Avustralya suburb kira ve fiyatları, oturma dönemleri ve peşinat kaynakları. */
 'use strict';
 const mkRound = v => (v >= 10000 ? Math.round(v / 100) * 100 : v >= 1000 ? Math.round(v / 10) * 10 : Math.round(v));
 const mkMoney = (v, cur) => pjMoney(mkRound(v), cur);
@@ -10,7 +10,7 @@ const rentText = (p, v) => (isWeekly(p) ? `${mkMoney(v / WEEKS_PER_MONTH, p.curr
 /* ---------- Mülk bilgileri: ev özellikleri ---------- */
 function specFieldsHTML(p) {
   const s = specOf(p),
-    inp = (k, label, type = 'num', ph = '') => `<label class="fld" data-speck="${k}"><span>${label}</span><input class="inp" data-spec="${k}" ${type === 'num' ? 'inputmode="decimal"' : type === 'zip' ? 'inputmode="numeric"' : ''} autocomplete="off" maxlength="80" placeholder="${esc(ph)}" value="${esc(s[k] == null ? '' : type === 'num' ? inTxt(s[k]) : s[k])}"></label>`,
+    inp = (k, label, type = 'num', ph = '') => `<label class="fld" data-speck="${k}"><span>${label}</span><input class="inp" data-spec="${k}" ${type === 'num' ? 'inputmode="decimal"' : type === 'zip' ? 'inputmode="numeric"' : ''} autocomplete="off" maxlength="${k === 'addr' ? 160 : 80}" placeholder="${esc(ph)}" value="${esc(s[k] == null ? '' : type === 'num' ? inTxt(s[k]) : s[k])}"></label>`,
     sel = (k, label, opts) => `<label class="fld" data-speck="${k}"><span>${label}</span><select class="sel" data-spec="${k}"><option value="">${L('Belirtilmedi', 'Unspecified')}</option>${opts.map(([v, t]) => `<option value="${esc(v)}" ${s[k] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
   return `<details class="more" id="pSpec" ${Object.values(s).some(Boolean) ? 'open' : ''}><summary>${L('Ev özellikleri ve konum', 'Home details and location')}</summary>
     <p class="small muted">${L('Piyasa kirasını ve benzer ilanları bulmak için. Hiçbiri zorunlu değil.', 'Used for market rent and comparable listings. All optional.')}</p>
@@ -19,7 +19,8 @@ function specFieldsHTML(p) {
     <div class="fields2">${inp('garage', L('Garaj (araç)', 'Garage (cars)'))}${inp('carport', L('Carport (araç)', 'Carport (cars)'))}</div>
     <div class="fields2">${inp('m2net', L('Net m²', 'Internal m²'))}${inp('m2gross', L('Brüt m²', 'Gross m²'))}</div>
     <div class="fields2">${sel('city', L('İl', 'Province'), trCities().map(c => [c, c]))}${inp('district', L('İlçe', 'District'), 'text')}</div>
-    <div class="fields2">${inp('hood', L('Mahalle', 'Neighbourhood'), 'text')}${inp('zip', L('ZIP kodu', 'ZIP code'), 'zip')}</div></details>`;
+    <div class="fields2">${inp('hood', L('Mahalle', 'Neighbourhood'), 'text')}${inp('zip', L('ZIP kodu', 'ZIP code'), 'zip')}</div>
+    ${inp('addr', L('Tam adres: sokak, daire, şehir, eyalet, ZIP (yalnız RentCast için)', 'Full address: street, unit, city, state, ZIP (RentCast only)'), 'text')}</details>`;
 }
 /** Ülkeye ve kullanıma göre görünen kutular */
 function specToggle(el, country, use) {
@@ -27,7 +28,7 @@ function specToggle(el, country, use) {
   if (!box) return;
   box.hidden = use === 'land';
   const co = Countries.normalize(country),
-    show = { city: co === 'TR', district: co === 'TR', zip: co === 'US', hood: co !== 'US' };
+    show = { city: co === 'TR', district: co === 'TR', zip: co === 'US', addr: co === 'US', hood: co !== 'US' };
   for (const [k, v] of Object.entries(show)) $(`[data-speck="${k}"]`, box).hidden = !v;
   $('[data-speck="hood"] span', box).textContent = co === 'AU' ? 'Suburb' : L('Mahalle', 'Neighbourhood');
 }
@@ -90,7 +91,7 @@ function marketCardHTML(p) {
         : last.src === 'comps'
           ? L(`${last.n} benzer ilanın ortancası (${fmtDate(last.date)})${m.cut ? `, %${inTxt(m.cut)} pazarlık payı düşüldü` : ''}.`, `Median of ${last.n} listings (${fmtDate(last.date)})${m.cut ? `, less ${m.cut}% for negotiation` : ''}.`)
           : `${esc(last.note || L('Elle girilen rakam', 'Typed-in figure'))} (${fmtDate(last.date)}).`,
-    past = ln.mine && ln.reg ? L('mahalle tablon ile bölge endeksinin ortalaması', 'average of your neighbourhood table and the regional index') : ln.mine ? L('mahalle tablon', 'your neighbourhood table') : ln.reg ? L('bölge endeksi (Merkez Bankası)', 'regional index (central bank)') : L('ülke geneli kira endeksi, tahmini', 'nationwide rent index, estimate'),
+    past = ln.mine && ln.reg ? L('mahalle tablon ile bölge endeksinin ortalaması', 'average of your neighbourhood table and the regional index') : ln.mine ? L('mahalle tablon', 'your neighbourhood table') : ln.reg ? L('bölge endeksi (Merkez Bankası)', 'regional index (central bank)') : ln.hood ? L(`Zillow’un ${zipOf(p)} kira endeksi`, `Zillow’s rent index for ${zipOf(p)}`) : L('ülke geneli kira endeksi, tahmini', 'nationwide rent index, estimate'),
     bt = Market.backtest(p).filter(b => b.est);
   return `<div class="spread section-title"><h3>${L('Piyasa kirası', 'Market rent')}</h3></div><div class="card" id="mkCard">
     ${x ? `<h2 class="big-number">≈ ${rentText(p, x.now.v)}</h2>${marketDiffHTML(p, x)}<p class="small muted">${how}<br>${L('Geçmiş yıllar', 'Past years')}: ${past}.</p>` : `<p class="small muted">${L('Henüz dayanak yok. Benzer evlerin bugünkü kirasını ekle; geçmiş yıllar endeksle kendiliğinden hesaplanır.', 'Nothing to go on yet. Add today’s rent of similar homes; past years are worked out from the index.')}</p>`}
@@ -99,16 +100,14 @@ function marketCardHTML(p) {
         ? `<details class="more"><summary>${L('Kendi sözleşmelerinle sınama', 'Checked against your own leases')}: ${L(`ortalama %${Math.round(bt.reduce((s, b) => s + Math.abs(b.est / b.v - 1), 0) / bt.length * 100)} sapma`, `${Math.round(bt.reduce((s, b) => s + Math.abs(b.est / b.v - 1), 0) / bt.length * 100)}% average gap`)}</summary>${bt.map(b => `<div class="spread small"><span>${fmtDate(b.date)}</span><span>${L('gerçek', 'actual')} ${pjMoney(b.v, p.currency)} · ${L('tahmin', 'estimate')} ${mkMoney(b.est, p.currency)}</span></div>`).join('')}<p class="small muted">${L('Yalnız yeni kiracıyla yapılan sözleşmeler; yenilemelerde zam sınırlı olduğu için sayılmaz.', 'New-tenant leases only; renewals are left out because raises are capped.')}</p></details>`
         : ''
     }
-    <div class="row mk-acts"><button type="button" class="btn small" id="mkComps">${co === 'TR' ? L('Benzer ilanlar', 'Listings') : L('Benzer evlerin kirası', 'Similar rents')}${m.comps.length ? ` · ${m.comps.length}` : ''}</button><button type="button" class="btn small" id="mkIdx">${L('Mahalle tablosu', 'Area table')}${n ? ` · ${n}` : ''}</button>${co === 'US' ? '<button type="button" class="btn small" id="mkRC">RentCast</button>' : co === 'AU' ? (Market.saRents(p).length ? `<button type="button" class="btn small" id="mkSA">${L('Evimin farkı', 'My home vs suburb')}${m.adj ? ` · %${inTxt(m.adj)}` : ''}</button>` : '') : ''}</div>
+    <div class="row mk-acts"><button type="button" class="btn small" id="mkComps">${co === 'TR' ? L('Benzer ilanlar', 'Listings') : L('Benzer evlerin kirası', 'Similar rents')}${m.comps.length ? ` · ${m.comps.length}` : ''}</button><button type="button" class="btn small" id="mkIdx">${L('Mahalle tablosu', 'Area table')}${n ? ` · ${n}` : ''}</button>${co === 'AU' ? (Market.saRents(p).length ? `<button type="button" class="btn small" id="mkSA">${L('Evimin farkı', 'My home vs suburb')}${m.adj ? ` · %${inTxt(m.adj)}` : ''}</button>` : '') : ''}</div>
     ${co === 'AU' && specOf(p).hood && Market.sa?.rent && !Market.saRents(p).length ? `<p class="small late">${specOf(p).beds > 0 ? L('SA kira raporunda bu suburb ve oda sayısı için rakam yok. Yazımı ve yapı türünü kontrol et.', 'The SA rent report has no figure for this suburb and size. Check the spelling and property type.') : L('Kiranın gelmesi için yatak odası sayısı gerekli.', 'Bedrooms are needed to load the rent.')}</p>` : ''}
     ${co === 'TR' && !regionOf(specOf(p).city) ? `<p class="small late">${L('Mülk bilgilerinden ili seçersen bölge endeksi de kullanılır.', 'Pick the province in Property details to use the regional index.')}</p>` : ''}
     <p class="small muted">${L('Yalnız kıyas içindir; gelir, gider ve vergi hesabına girmez.', 'For comparison only; never part of income, expenses or tax.')}</p></div>`;
 }
 function bindMarketCard(p) {
-  if (!$('#mkCard')) return;
-  $('#mkComps').onclick = () => compsForm(p);
-  $('#mkIdx').onclick = () => idxForm(p);
-  if ($('#mkRC')) $('#mkRC').onclick = () => rentCastForm(p);
+  if ($('#mkComps')) $('#mkComps').onclick = () => compsForm(p);
+  if ($('#mkIdx')) $('#mkIdx').onclick = () => idxForm(p);
   if ($('#saSpec')) $('#saSpec').onclick = () => propForm(p);
   if ($('#saCost')) $('#saCost').onclick = () => purchaseForm(p);
   if ($('#mkSA')) $('#mkSA').onclick = () => saRentForm(p);
@@ -122,7 +121,7 @@ function compsForm(p) {
     rowHTML = (x = {}) => `<div class="mk-row" data-id="${esc(x.id || '')}"><input class="inp" data-f="date" type="date" value="${esc(x.date || todayISO(p))}" aria-label="${L('Tarih', 'Date')}"><input class="inp" data-f="amount" inputmode="decimal" autocomplete="off" placeholder="${w ? L('Haftalık kira', 'Weekly rent') : L('Aylık kira', 'Monthly rent')}" value="${x.amount == null ? '' : esc(inTxt(x.amount))}"><button type="button" class="btn small" data-mkdel aria-label="${L('Satırı sil', 'Remove row')}">×</button><input class="inp mk-note" data-f="note" autocomplete="off" maxlength="200" placeholder="${L('Not: m², eşya, site… (isteğe bağlı)', 'Note: size, furnishing… (optional)')}" value="${esc(x.note || '')}"></div>`,
     like = [s.hood || s.city || s.zip, s.beds != null ? (Countries.normalize(p.country) === 'TR' ? `${inTxt(s.beds)}+1` : L(`${inTxt(s.beds)} yatak odası`, `${s.beds} bedrooms`)) : '', s.m2net ? `${inTxt(s.m2net)} m²` : '', s.garage ? L(`${inTxt(s.garage)} araçlık garaj`, `${s.garage}-car garage`) : '', s.carport ? L(`${inTxt(s.carport)} araçlık carport`, `${s.carport}-car carport`) : '', s.furn ? (s.furn === 'yes' ? L('eşyalı', 'furnished') : L('eşyasız', 'unfurnished')) : ''].filter(Boolean).join(', ');
   openModal(
-    `<h3>${w ? L('Benzer evlerin kirası', 'Similar rents') : L('Benzer ilanlar', 'Comparable listings')} · ${esc(p.name)}</h3><div class="mlform">
+    `<h3 data-help="kiradeger">${w ? L('Benzer evlerin kirası', 'Similar rents') : L('Benzer ilanlar', 'Comparable listings')} · ${esc(p.name)}</h3><div class="mlform">
     <p class="small muted">${L(`Aynı mahalleden, evine en çok benzeyen 3–5 ilanın <b>toplam</b> ${w ? 'haftalık' : 'aylık'} kirası. Ortancası alınır.`, `The <b>total</b> ${w ? 'weekly' : 'monthly'} rent of 3–5 listings most like yours. The median is used.`)}${like ? ` ${L('Aranan', 'Look for')}: <b>${esc(like)}</b>.` : ''} ${L('Eski tarihli rakam da girebilirsin; o yıllar daha doğru çıkar.', 'Older figures are welcome too; they improve those years.')}</p>
     <div id="mkRows">${(m.comps.length ? [...m.comps].sort((a, b) => b.date.localeCompare(a.date)) : [{}, {}, {}]).map(rowHTML).join('')}</div>
     <button type="button" class="btn small" id="mkAdd">+ ${L('Satır', 'Row')}</button>
@@ -211,7 +210,7 @@ function idxForm(p, year, keep) {
     cnt = y => [...new Set([...Object.keys(st.rent), ...Object.keys(st.sale)])].filter(k => k.startsWith(y + '-')).length,
     u = `${CURS[p.currency].sym}/m²`;
   openModal(
-    `<h3>${L('Mahalle tablosu', 'Area table')} · ${esc(p.name)}</h3><div class="mlform">
+    `<h3 data-help="kiradeger">${L('Mahalle tablosu', 'Area table')} · ${esc(p.name)}</h3><div class="mlform">
     <p class="small muted">${L('Sahibinden Emlak Endeksi gibi bir yerden mahallenin aylık rakamları. Yılda bir ay yazman da yeter, boş hücre atlanır. Rakamın kendisi değil, <b>yıldan yıla artışı</b> kullanılır; bu yüzden hep aynı kaynaktan ve aynı birimle gir.', 'Monthly figures for your area from one source. One month a year is enough; blanks are skipped. Only the <b>change over time</b> is used, so keep the same source and unit.')}</p>
     ${field('idxSrc', 'Kaynak|Source', st.src || (Countries.normalize(p.country) === 'TR' ? 'Sahibinden Emlak Endeksi' : ''), 'text')}
     <label class="fld"><span>${L('Yıl', 'Year')}</span><select class="sel" id="ixYear">${years.map(y => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}${cnt(y) ? ` · ${cnt(y)} ${L('ay', 'mo')}` : ''}</option>`).join('')}</select></label>
@@ -281,77 +280,6 @@ function idxForm(p, year, keep) {
   );
 }
 
-/* ---------- ABD: RentCast ---------- */
-const RC_TYPE = { house: 'Single Family', condo: 'Condo', townhouse: 'Townhouse', apartment: 'Apartment', unit: 'Apartment', studio: 'Apartment', duplex: 'Multi-Family', villa: 'Single Family' };
-function rentCastForm(p) {
-  const s = specOf(p);
-  openModal(
-    `<h3>RentCast · ${esc(p.name)}</h3><div class="mlform"><p class="small muted">${L('Adresin ve oda bilgilerin rentcast.io’ya gider, karşılığında piyasa kirası ve ZIP’in geçmiş kiraları gelir. Anahtar rentcast.io’dan ücretsiz alınır (ayda 50 istek; her basış 2 istek). Anahtar yalnız bu cihazda durur.', 'Your address and room details go to rentcast.io, which returns the market rent and past rents for the ZIP. The free key comes from rentcast.io (50 requests a month; each press uses 2). The key stays on this device.')}</p>
-    <label class="fld"><span>${L('API anahtarı', 'API key')}</span><input class="inp" id="ml_rcKey" type="password" autocomplete="off" value="${esc(store('rentcastKey') || '')}"></label>
-    ${field('rcAddr', 'Adres (sokak, şehir, eyalet, ZIP)|Address (street, city, state, ZIP)', s.addr || '', 'text')}
-    <div class="mlpreview" id="rcOut"></div>
-    <div class="row formfoot">${mb('exit', 'Kapat|Close') + mb('rcGet', 'Getir|Fetch', 'primary')}</div></div>`,
-    root => {
-      mc('exit', requestCloseModal);
-      mc('rcGet', async () => {
-        const key = mv('rcKey').trim(),
-          addr = mv('rcAddr').trim(),
-          out = $('#rcOut', root);
-        if (!key || !addr) throw Error(L('Anahtar ve adres gerekli.', 'Key and address are required.'));
-        store('rentcastKey', key);
-        out.textContent = L('Soruluyor…', 'Asking…');
-        const get = async (path, q) => {
-          let r;
-          try {
-            r = await fetch(`https://api.rentcast.io/v1/${path}?${new URLSearchParams(q)}`, { headers: { 'X-Api-Key': key, Accept: 'application/json' }, referrerPolicy: 'no-referrer', cache: 'no-store', signal: rateTimeout() });
-          } catch {
-            throw Error(L('RentCast tarayıcıdan cevap vermedi. Kirayı sitelerinden bakıp "Benzer evlerin kirası"na yazabilirsin.', 'RentCast did not answer the browser. You can look the rent up on their site and type it in "Similar rents".'));
-          }
-          if (!r.ok) throw Error(r.status === 401 || r.status === 403 ? L('RentCast anahtarı kabul etmedi.', 'RentCast rejected the key.') : r.status === 404 ? L('RentCast bu adresi bulamadı.', 'RentCast could not find this address.') : `RentCast: HTTP ${r.status}`);
-          return r.json();
-        };
-        try {
-          const q = { address: addr, propertyType: RC_TYPE[p.propertyType] || 'Single Family' };
-          if (s.beds != null) q.bedrooms = s.beds;
-          if (s.baths != null) q.bathrooms = s.baths;
-          if (s.m2net) q.squareFootage = Math.round(s.m2net * 10.7639);
-          const a = await get('avm/rent/long-term', q);
-          if (!(a?.rent > 0)) throw Error(L('RentCast kira vermedi.', 'RentCast returned no rent.'));
-          const zip = String(s.zip || a.subjectProperty?.zipCode || (/\b(\d{5})(-\d{4})?$/.exec(addr) || [])[1] || ''),
-            hist = {};
-          let note = '';
-          try {
-            if (/^\d{5}$/.test(zip)) {
-              const z = await get('markets', { zipCode: zip, dataType: 'Rental', historyRange: 60 });
-              for (const [k, v] of Object.entries(z?.rentalData?.history || {})) {
-                const b = (v.dataByBedrooms || []).find(x => x.bedrooms === s.beds),
-                  n = b?.medianRent || v.medianRent || b?.averageRent || v.averageRent;
-                if (/^\d{4}-\d{2}$/.test(k) && n > 0) hist[k] = n;
-              }
-            }
-          } catch (e) {
-            note = e.message;
-          }
-          const n = Object.keys(hist).length,
-            fresh = propById(p.id),
-            m = marketOf(fresh),
-            today = todayISO(p);
-          await save('props', {
-            ...fresh,
-            spec: { ...specOf(fresh), addr, ...(zip ? { zip } : {}) },
-            market: { ...m, est: [...m.est.filter(e => !(e.src === 'RentCast' && e.date === today)), { id: uid(), date: today, amount: a.rent, per: 'm', src: 'RentCast' }], ...(n > 6 ? { idx: { ...m.idx, rent: { ...m.idx.rent, ...hist } }, idxSrc: m.idxSrc || `RentCast ${zip}` } : {}) },
-          });
-          $('#modalBody').dataset.dirty = '';
-          out.innerHTML = ms('Piyasa kirası|Market rent', `${pjMoney(a.rent, p.currency)} (${pjMoney(a.rentRangeLow || a.rent, p.currency)} – ${pjMoney(a.rentRangeHigh || a.rent, p.currency)})`) + ms('ZIP geçmişi|ZIP history', n > 6 ? L(`${n} ay geldi`, `${n} months received`) : L('gelmedi', 'none')) + (note ? `<p class="small late">${esc(note)}</p>` : '') + `<p class="small pos">${L('Kaydedildi.', 'Saved.')}</p>`;
-        } catch (e) {
-          out.textContent = '';
-          throw e;
-        }
-      });
-    },
-  );
-}
-
 /* ---------- Avustralya: Güney Avustralya özel kira raporu ---------- */
 function saRentForm(p) {
   const s = specOf(p),
@@ -385,6 +313,7 @@ function saRentForm(p) {
 }
 /** Güney Avustralya evi: suburb rakamlarının durumu ve evin tahmini değeri */
 function saValueHTML(p) {
+  if (Countries.normalize(p.country) === 'US') return usValueHTML(p);
   if (Countries.normalize(p.country) !== 'AU' || useOf(p) === 'land') return '';
   const s = specOf(p),
     z = Market.saSale(p),
@@ -404,6 +333,32 @@ function saValueHTML(p) {
       ? ms('Suburb’ünde tipik müstakil ev|Typical house in your suburb', `≈ ${mkMoney(z.now, p.currency)}`) + `<p class="small muted">${L(`${quarter}; son 4 çeyrekte ${z.sold} satış, yumuşatılmış ortanca.`, `${quarter}; ${z.sold} sales in the last 4 quarters, smoothed median.`)}${z.sold < 12 ? ` ${L('Satış az, rakam kaba.', 'Few sales, so this is rough.')}` : ''}</p>`
       : `<p class="small muted">${isFlat(p) ? L('Suburb fiyat tablosu yalnız müstakil evler için; daire ve unit’te ülke geneli kullanılır.', 'The suburb price table covers houses only; flats and units use the nationwide index.') : Market.sa?.sale ? L('Suburb fiyat tablosunda bu ad yok ya da satış çok az. Yazımı kontrol et; tablo yalnız Adelaide ve çevresini kapsar.', 'This suburb is not in the price table or has too few sales. Check the spelling; the table covers metropolitan Adelaide only.') : L('Suburb fiyat tablosu henüz inmedi.', 'The suburb price table has not loaded yet.')}</p>`
   }<p class="small muted">${L('Tahmindir, banka değerlemesi değildir. Değerleme geçmişine kendiliğinden yazılmaz.', 'An estimate, not a bank valuation. It is never added to your valuation history.')}</p></div>`;
+}
+
+/** ABD evi: son girilen değer, Zillow'un ZIP endeksiyle bugüne taşınır */
+function usValueHTML(p) {
+  if (useOf(p) === 'land') return '';
+  const zip = zipOf(p),
+    ln = Market.usLine(p, 'sale'),
+    A = Market.valueAnchors(p),
+    today = todayISO(p),
+    head = `<div class="spread section-title"><h3>${L('Tahmini değer', 'Estimated value')}</h3></div><div class="card" id="saVal">`;
+  if (!zip) return `${head}<p class="small muted">${L('Mülk bilgilerine ZIP kodunu yaz; ZIP’in fiyat gidişatı kendiliğinden gelir.', 'Enter the ZIP code in Property details; price trends for the ZIP then load by themselves.')}</p><button type="button" class="btn small" id="saSpec">${L('Mülk bilgileri', 'Property details')}</button></div>`;
+  const w = A.length ? Market.value(p, today, A) : null,
+    last = A.filter(x => x.m <= mPos(today)).at(-1) || A[0],
+    yr = ln.length ? Market.at(ln, ln.at(-1)[0] - 12) : null,
+    d = yr ? (ln.at(-1)[1] / yr - 1) * 100 : null,
+    old = last?.src === 'value' && daysBetween(last.date, today) > 183;
+  return `${head}${
+    w
+      ? `<h2 class="big-number">≈ ${mkMoney(w.v, p.currency)}</h2><p class="small muted">${last.src === 'cost' ? L(`${fmtDate(last.date)} alış bedelinden`, `Carried from the purchase price of ${fmtDate(last.date)}`) : L(`${fmtDate(last.date)} tarihli değerinden`, `Carried from your value of ${fmtDate(last.date)}`)} ${ln.length ? L(`Zillow’un ${zip} fiyat gidişatıyla bugüne taşındı.`, `using Zillow’s price trend for ${zip}.`) : L('şimdilik ABD geneli fiyat artışıyla taşındı.', 'using nationwide growth for now.')}</p>`
+      : `<p class="small">${L('Alış bedelini ya da bildiğin bir değeri girersen evinin tahmini değeri burada çıkar.', 'Enter the purchase price or a known value to see an estimate for your home.')} <button type="button" class="link" id="saCost">${L('Alış bilgileri', 'Purchase details')}</button></p>`
+  }${
+    ln.length
+      ? ms(ln.flat ? `${zip} tipik daire (Zillow)|Typical condo in ${zip} (Zillow)` : `${zip} tipik ev (Zillow)|Typical home in ${zip} (Zillow)`, `≈ ${mkMoney(ln.at(-1)[1], p.currency)}`) +
+        `<p class="small muted">${monthLabel(mKey(Math.floor(ln.at(-1)[0])))}${d === null ? '' : ` · ${L('son 1 yılda', 'last 12 months')} ${yrPct(d / 100)}`}</p>`
+      : `<p class="small late">${Market.us?.z?.[zip] ? L('Zillow bu ZIP için fiyat vermiyor.', 'Zillow has no price series for this ZIP.') : L('Zillow’un ZIP dosyası henüz inmedi.', 'Zillow’s ZIP file has not loaded yet.')}</p>`
+  }${last?.src === 'cost' || old ? `<p class="small">${L('Zillow’da evinin sayfasındaki tahmini (Zestimate) "Değer ekle" ile girersen rakam daha doğru olur. Yılda bir iki kez yeter.', 'Add the Zestimate from your home’s Zillow page with “Add value” for a better figure. Once or twice a year is enough.')}</p>` : ''}<p class="small muted">${L('Tahmindir; kayıtlara kendiliğinden yazılmaz.', 'An estimate; never written to your records.')}</p></div>`;
 }
 
 /* ---------- Oturma dönemleri ---------- */

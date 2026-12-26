@@ -41,213 +41,6 @@ async function valueFX(date) {
   } catch {}
   return {};
 }
-function valueView() {
-  const p = propById(S.propOpen);
-  if (!p) return subBack();
-  const rows = valueRows(p),
-    latest = rows.at(-1),
-    currency = p.currency;
-  const debt = D.loans
-    .filter(l => l.propertyId === p.id && !l.closed)
-    .reduce((sum, l) => Money.add(sum, loanDebt(l)), 0);
-  $('#view').innerHTML =
-    sectionHead(p, L('Değer', 'Value')) +
-    '<div class="card value-overview"><div class="spread"><span class="muted">' +
-    L('Güncel piyasa değeri', 'Current market value') +
-    '</span><button class="link" id="valueCost">' +
-    L('Alış bilgileri', 'Purchase details') +
-    '</button></div>' +
-    '<h2 class="big-number">' +
-    (latest ? fmtMoney(latest.amount, currency) : '—') +
-    '</h2>' +
-    (latest
-      ? '<div class="value-currencies">' +
-        ['AUD', 'TRY', 'USD']
-          .filter(c => c !== currency)
-          .map(c => '<span>' + fmtMoney(valueConvert(latest, currency, c), c) + '</span>')
-          .join('') +
-        '</div><p class="small muted">' +
-        fmtDate(latest.date) +
-        '</p>'
-      : '') +
-    acqSummaryHTML(p, latest) +
-    ms('Güncel tahmini borç|Estimated current debt', fmtMoney(debt, currency)) +
-    (latest ? ms('Tahmini öz sermaye|Estimated equity', fmtMoney(latest.amount - debt, currency)) : '') +
-    '</div><div id="saBox"></div>' +
-    '<div class="spread section-title"><h3>' +
-    L('Değerleme geçmişi', 'Valuation history') +
-    '</h3><button class="btn primary small" id="valueAdd">+ ' +
-    L('Değer ekle', 'Add value') +
-    '</button></div>' +
-    (rows.length
-      ? '<div class="card history-list">' +
-        [...rows]
-          .reverse()
-          .map(
-            v =>
-              '<button class="history-row" data-v="' +
-              esc(v.id) +
-              '"><div class="spread"><strong>' +
-              fmtDate(v.date) +
-              '</strong><strong>' +
-              fmtMoney(v.amount, currency) +
-              '</strong></div><div class="value-currencies">' +
-              ['AUD', 'TRY', 'USD']
-                .filter(c => c !== currency)
-                .map(c => '<span>' + fmtMoney(valueConvert(v, currency, c), c) + '</span>')
-                .join('') +
-              '</div>' +
-              (v.note ? '<p class="small muted">' + esc(v.note) + '</p>' : '') +
-              '<small class="muted">' +
-              (v.rateDate
-                ? L('Kur', 'FX') + ' · ' + fmtDate(v.rateDate)
-                : L('Döviz kuru eksik', 'FX unavailable')) +
-              '</small></button>',
-          )
-          .join('') +
-        '</div>'
-      : '<div class="card empty">' + L('Henüz değerleme yok', 'No valuations yet') + '</div>') +
-    '<button class="btn block" id="valueGraph" ' +
-    (rows.length < 2 ? 'disabled' : '') +
-    '>' +
-    L(S.valueGraph ? 'Grafiği gizle' : 'Grafikle göster', S.valueGraph ? 'Hide chart' : 'Show chart') +
-    '</button><div id="valueChart"></div><div id="mkBox"></div>';
-  $('#subBack').onclick = subBack;
-  const drawMarket = () => {
-    if (S.view !== 'value' || !$('#mkBox') || S.propOpen !== p.id) return;
-    $('#saBox').innerHTML = saValueHTML(p);
-    $('#mkBox').innerHTML = marketCardHTML(p);
-    bindMarketCard(p);
-  };
-  drawMarket();
-  ExtraData.load().then(async () => {
-    drawMarket();
-    // Suburb yeni yazıldıysa tablolar o anda iner
-    if (saWanted(p) && (await Market.refreshSA())) drawMarket();
-  });
-  $('#valueAdd').onclick = () => valueForm(p);
-  $('#valueCost').onclick = () => purchaseForm(p);
-  fillFx($('#view'));
-  if ($('#cgtAdd'))
-    $('#cgtAdd').onclick = () => {
-      valueForm(p);
-      const d = ml('vdate');
-      if (d) d.value = residentFrom();
-    };
-  $$('[data-v]').forEach(
-    b =>
-      (b.onclick = () =>
-        valueForm(
-          p,
-          rows.find(v => v.id === b.dataset.v),
-        )),
-  );
-  $('#valueGraph').onclick = () => {
-    S.valueGraph = !S.valueGraph;
-    render();
-  };
-  if (S.valueGraph && rows.length > 1) drawValueChart(p, rows);
-  Simple.value(p, latest, debt);
-}
-function drawValueChart(p, rows) {
-  const cur = S.valueCurrency || p.currency,
-    pts = rows
-      .map(v => ({ date: v.date, value: valueConvert(v, p.currency, cur) }))
-      .filter(v => v.value !== null);
-  const root = $('#valueChart');
-  root.innerHTML =
-    '<div class="card"><div class="seg value-seg">' +
-    ['AUD', 'TRY', 'USD']
-      .map(c => '<button data-vcur="' + c + '" class="' + (cur === c ? 'on' : '') + '">' + c + '</button>')
-      .join('') +
-    '</div><div class="value-plot"></div></div>';
-  $$('[data-vcur]', root).forEach(
-    b =>
-      (b.onclick = () => {
-        S.valueCurrency = b.dataset.vcur;
-        drawValueChart(p, rows);
-      }),
-  );
-  const plot = $('.value-plot', root);
-  if (pts.length < 2) {
-    plot.textContent = L(
-      'Grafik için en az iki geçerli kur kaydı gerekli.',
-      'At least two values with exchange rates are required.',
-    );
-    return;
-  }
-  const start = Date.parse(rows[0].date),
-    end = Date.parse(rows.at(-1).date),
-    max = Math.max(...pts.map(v => v.value)) * 1.08 || 1;
-  const x = v => 62 + ((Date.parse(v.date) - start) / Math.max(1, end - start)) * 276,
-    y = v => 160 - (v.value / max) * 134;
-  plot.innerHTML =
-    '<div class="spread"><strong>' +
-    esc(fmtMoney(pts.at(-1).value, cur)) +
-    '</strong><span>' +
-    fmtNum((pts.at(-1).value / pts[0].value - 1) * 100) +
-    '%</span></div><svg viewBox="0 0 354 190" role="img" aria-label="' +
-    esc(L('Değer değişimi', 'Value history')) +
-    '">' +
-    [0, 1, 2, 3]
-      .map(
-        i =>
-          '<line x1="62" x2="338" y1="' +
-          (160 - i * 44) +
-          '" y2="' +
-          (160 - i * 44) +
-          '" stroke="currentColor" opacity=".13"/><text x="57" y="' +
-          (164 - i * 44) +
-          '" font-size="9" text-anchor="end" fill="currentColor">' +
-          esc(
-            new Intl.NumberFormat(I18N.locale(), { notation: 'compact', maximumFractionDigits: 1 }).format(
-              (max * i) / 3,
-            ),
-          ) +
-          '</text>',
-      )
-      .join('') +
-    rows
-      .slice(0, -1)
-      .map((v, i) => {
-        const a = valueConvert(v, p.currency, cur),
-          b = valueConvert(rows[i + 1], p.currency, cur);
-        return a !== null && b !== null
-          ? '<line stroke="var(--brand)" stroke-width="2.4" x1="' +
-              x(v) +
-              '" y1="' +
-              y({ value: a }) +
-              '" x2="' +
-              x(rows[i + 1]) +
-              '" y2="' +
-              y({ value: b }) +
-              '"/>'
-          : '';
-      })
-      .join('') +
-    pts
-      .map(
-        v =>
-          '<circle fill="var(--brand)" cx="' +
-          x(v) +
-          '" cy="' +
-          y(v) +
-          '" r="3.5"><title>' +
-          esc(fmtDate(v.date) + ' · ' + fmtMoney(v.value, cur)) +
-          '</title></circle>',
-      )
-      .join('') +
-    '<text x="62" y="182" font-size="10" fill="currentColor">' +
-    fmtDate(rows[0].date) +
-    '</text><text x="338" y="182" font-size="10" text-anchor="end" fill="currentColor">' +
-    fmtDate(rows.at(-1).date) +
-    '</text></svg>' +
-    (pts.length !== rows.length
-      ? '<p class="small muted">' +
-        L('Eksik kur olan tarihlerde çizgi kesilir.', 'Missing exchange rates leave a gap.') +
-        '</p>'
-      : '');
-}
 // ---- Alış (v0.3.0): bedel ve tarih mülkte; ödemeler ve alış masrafları normal kayıt (kendi tarihi, kuru, belgesi) ----
 /** Alış kayıtları: peşinat / ödeme (acqPart: payment) ve alış masrafları (acqPart: cost) */
 function acqTx(p) {
@@ -297,52 +90,62 @@ function cgtBase(p) {
     aud: a.rates ? valueConvert({ amount, rates: a.rates }, p.currency, 'AUD') : null,
   };
 }
-function acqSummaryHTML(p, latest) {
+/** Mülk bilgileri › Alış bilgileri: o günün parasıyla, bugünün parasıyla, masraflar */
+function acqFactsHTML(p) {
   const a = acqOf(p),
     cur = p.currency;
-  if (!(a.price > 0)) return ms('Alış bedeli|Purchase price', '—');
+  if (!(a.price > 0)) return `<p class="small muted">${L('Alış fiyatı ve tarihi henüz girilmemiş.', 'No purchase price and date yet.')}</p>`;
   const costs = acqCostTotal(a),
-    total = a.price + costs,
-    paid = Money.sum(a.payments, t => t.amount),
-    base = cgtBase(p),
-    res = residentFrom();
-  const audAt = a.rates ? valueConvert({ amount: total, rates: a.rates }, cur, 'AUD') : null,
-    latestAud = latest ? valueConvert(latest, cur, 'AUD') : null;
-  return (
-    ms('Alış bedeli|Purchase price', fmtMoney(a.price, cur) + ' · ' + fmtDate(a.date)) +
-    '<div class="right">' + fxSpan(a.price, cur, a.date) + '</div>' +
-    (costs ? ms('Alış masrafları|Purchase costs', fmtMoney(costs, cur)) : '') +
-    ms('Toplam yatırım (bedel + masraflar)|Total investment (price + costs)', fmtMoney(total, cur)) +
-    '<div class="right">' + fxSpan(total, cur, a.date) + '</div>' +
-    (paid ? ms('Cebimizden ödenen (peşinat / ödeme)|Paid from our pocket', fmtMoney(paid, cur)) : '') +
-    (latest
-      ? ms(
-          'Değer artışı (yerel)|Value change (local)',
-          fmtMoney(latest.amount - total, cur) + ' · ' + fmtNum((latest.amount / total - 1) * 100) + '%',
-        )
-      : '') +
-    (latest && audAt != null && latestAud != null && cur !== 'AUD'
-      ? ms(
-          'Değer artışı (AUD)|Value change (AUD)',
-          fmtMoney(latestAud - audAt, 'AUD') + ' · ' + fmtNum((latestAud / audAt - 1) * 100) + '%',
-        )
-      : '') +
-    (base
-      ? base.missing
-        ? `<div class="alert small">${L(`CGT için ${fmtDate(res)} (AU vergi mukimliği) tarihli piyasa değeri gerekli.`, `CGT needs a market value dated ${fmtDate(res)} (AU tax residency).`)} <button class="link" id="cgtAdd">${L('Değeri gir', 'Enter value')}</button></div>`
-        : ms(
-            base.kind === 'resident'
-              ? 'CGT maliyet tabanı (mukimlik günü değeri)|CGT cost base (value at residency)'
-              : 'CGT maliyet tabanı (alış + masraf)|CGT cost base (price + costs)',
-            fmtMoney(base.amount, cur) +
-              (base.aud != null && cur !== 'AUD' ? ' · ' + fmtMoney(base.aud, 'AUD') : '') +
-              ' · ' +
-              fmtDate(base.date),
-          )
-      : '') +
-    (!res
-      ? `<p class="small muted">${L('AU vergi mukimliği başlangıç tarihini Alış bilgileri ekranında gir; CGT tabanı ona göre hesaplanır.', 'Set your AU tax residency start date in Purchase details; CGT base depends on it.')}</p>`
-      : '')
+    paid = Money.sum(a.payments, t => t.amount);
+  return `${ms('Alış bedeli|Purchase price', fmtMoney(a.price, cur) + (a.date ? ' · ' + fmtDate(a.date) : ''))}
+    ${a.date ? `<div id="acqNow" class="acq-now"><p class="small muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>` : ''}
+    ${costs ? ms('Alış masrafları|Purchase costs', fmtMoney(costs, cur)) + ms('Toplam (bedel + masraflar)|Total (price + costs)', fmtMoney(a.price + costs, cur)) : ''}
+    ${paid ? ms('Cebimizden ödenen (peşinat / ödeme)|Paid from our pocket', fmtMoney(paid, cur)) : ''}`;
+}
+/** Alış bedeli: {birim: {then: o günkü karşılık, now: o paranın enflasyonla bugünkü hali}} */
+async function acqWorth(p) {
+  const a = acqOf(p);
+  if (!(a.price > 0) || !Mortgage.valid(a.date)) return null;
+  await ExtraData.load();
+  const R = a.rates?.USD > 0 && a.rates?.TRY > 0 ? a.rates : await FX.ratesOn(a.date),
+    out = {};
+  if (!ExtraData.goldLast()) await ExtraData.refresh();
+  for (const u of INV_UNITS) {
+    let then = null;
+    if (u === 'XAU') {
+      const usd = FX.conv(a.price, p.currency, 'USD', R),
+        g = ExtraData.goldUSD(a.date);
+      then = usd != null && g ? (usd / g) * GRAM_PER_OZ : null;
+    } else then = FX.conv(a.price, p.currency, u, R);
+    const f = u === 'XAU' ? 1 : ExtraData.cpiFactor(CUR_COUNTRY[u], a.date, todayISO(p));
+    out[u] = { then, now: then != null && f ? then * f : null };
+  }
+  // Altında enflasyon yok: aynı altının bugünkü fiyatı, evin parasıyla
+  const now = await FX.ratesOn(todayISO()),
+    g = ExtraData.goldLast()?.[1];
+  out.gold = out.XAU.then && g && now ? FX.conv((out.XAU.then / GRAM_PER_OZ) * g, 'USD', p.currency, now) : null;
+  return out;
+}
+async function fillAcqWorth(p, root = document) {
+  const z = await acqWorth(p).catch(() => null),
+    box = $('#acqNow', root);
+  if (!box?.isConnected) return;
+  if (!z || !INV_UNITS.some(u => z[u].then != null)) return (box.innerHTML = `<p class="small muted">${L('Kur alınamadı; internet gelince görünür.', 'No exchange rate; it will show once you are online.')}</p>`);
+  const order = [p.currency, ...INV_UNITS.filter(u => u !== p.currency)],
+    name = u => (u === 'XAU' ? L('Altın', 'Gold') : u);
+  box.innerHTML = `<table class="acq-table"><thead><tr><th></th><th>${L('O gün', 'That day')}</th><th>${L('Bugünün parasıyla', 'In today’s money')}</th></tr></thead><tbody>${order
+    .map(u => `<tr><th>${name(u)}</th><td>${fmtUnit(z[u].then, u)}</td><td>${u === 'XAU' ? (z.gold ? '≈ ' + fmtUnit(z.gold, p.currency) : '—') : fmtUnit(z[u].now, u)}</td></tr>`)
+    .join('')}</tbody></table><p class="small muted">${L(`Bugünün parasıyla: o günkü tutar, o para biriminin kendi enflasyonuyla (TRY: ${Infl.names('TRY', 'past') || 'TÜİK'}) bugüne taşınır. Altında, aynı gramın bugünkü fiyatı yazar. Evin bugünkü değeri değildir.`, `In today’s money: that day’s amount carried forward with that currency’s own inflation (TRY: ${Infl.names('TRY', 'past') || 'TÜİK'}). For gold, what the same grams cost today. This is not the home’s current value.`)}</p>`;
+}
+/** Değer sayfası: vergi mukimliği ve CGT satırı */
+function cgtHTML(p) {
+  const base = cgtBase(p),
+    cur = p.currency;
+  if (!base) return '';
+  if (base.missing) return `<div class="alert small">${L(`CGT için ${fmtDate(base.date)} (AU vergi mukimliği) tarihli ev değeri gerekli.`, `CGT needs the home value on ${fmtDate(base.date)} (AU tax residency).`)} <button type="button" class="link" id="cgtAdd">${L('Değeri gir', 'Enter value')}</button></div>`;
+  return ms(
+    base.kind === 'resident' ? 'CGT maliyet tabanı (mukimlik günü değeri)|CGT cost base (value at residency)' : 'CGT maliyet tabanı (alış + masraf)|CGT cost base (price + costs)',
+    fmtMoney(base.amount, cur) + (base.aud != null && cur !== 'AUD' ? ' · ' + fmtMoney(base.aud, 'AUD') : '') + ' · ' + fmtDate(base.date),
   );
 }
 /** Alış masrafı türleri (ülkeye göre): gov = devlet (vergi/harç), agent = aracılar, loan = kredi masrafları */
@@ -428,7 +231,7 @@ function purchaseForm(p) {
   let financed = a.financed || !!loan,
     loanApi = null;
   openModal(
-    `<h3>${L('Alış bilgileri', 'Purchase details')} · ${esc(p.name)} <span class="tag">${esc(cur)}</span></h3><div class="mlform">
+    `<h3 data-help="bilgiler">${L('Alış bilgileri', 'Purchase details')} · ${esc(p.name)} <span class="tag">${esc(cur)}</span></h3><div class="mlform">
   <div class="fields2">${field('aPrice', 'Alış bedeli (' + cur + ')|Purchase price (' + cur + ')', a.price ?? '') + field('aDate', 'Alış tarihi|Purchase date', a.date, 'date')}</div>
   <div class="right small muted" id="aPriceFx"></div>
   <div class="seg" id="aPay"><button type="button" data-pay="cash">${L('Peşin alım', 'Cash purchase')}</button><button type="button" data-pay="loan">${L('Kredili alım', 'With a loan')}</button></div>
@@ -448,7 +251,6 @@ function purchaseForm(p) {
         : `<p class="small muted">${L('Mortgage sayfasındaki formun aynısı. Alışla birlikte kaydedilir; boş bırakırsan sonra Mortgage sayfasından girersin.', 'Same form as the Mortgage page. Saved together with the purchase; leave it empty to enter it later on the Mortgage page.')}</p><div id="acqLoan"></div>`
     }</section>
   ${field('aNote', 'Not|Note', a.note, 'text')}
-  <section class="formgroup"><h4>${L('AU vergi mukimliği', 'AU tax residency')}</h4>${field('aRes', 'Mukimlik başlangıcı (tüm mülkler için)|Residency start (all properties)', residentFrom(), 'date')}<p class="small muted">${L('Bu tarihten önce alınan mülklerde CGT maliyet tabanı, bu günkü piyasa değeridir (yol gösterici; muhasebecine teyit ettir). Tarih bu cihazda saklanır.', 'For properties bought before this date the CGT cost base is the market value on this date (guidance; confirm with your accountant). Stored on this device.')}</p></section>
   <div id="acq_sum" class="mlpreview"></div>
   <div class="row formfoot">${mb('exit', 'Vazgeç|Cancel') + mb('ok', 'Kaydet|Save', 'primary')}</div></div>`,
     root => {
@@ -615,15 +417,12 @@ function purchaseForm(p) {
         const early = date ? D.tx.filter(t => t.propertyId === p.id && !Categories.isAcq(t) && !t.pending && t.date < date) : [];
         if (early.length && date !== a.date && !window.confirm(L(`${early.length} gelir/gider kaydı yeni alış tarihinden (${fmtDate(date)}) önce kalıyor. Yine de kaydedilsin mi?`, `${early.length} entries are dated before the new purchase date. Save anyway?`))) return;
         const funds = readFunds(root);
-        const res = mv('aRes');
-        if (res && !Mortgage.valid(res)) bad(L('Mukimlik tarihini kontrol et.', 'Check residency date.'));
         // Gömülü kredi formu: doldurulduysa önce doğrula (hatalıysa hiçbir şey kaydedilmez)
         let loanFilled = false;
         if (financed && loanApi) {
           loanFilled = ['a_balance', 'v_balance'].some(k => ml(k) && mv(k).trim());
           if (loanFilled) loanApi.check();
         }
-        store('auResidentFrom', res || null);
         const fresh = propById(p.id),
           oldA = acqOf(fresh),
           fx = oldA.date === date && oldA.rates ? { rates: oldA.rates, rateDate: oldA.rateDate } : date ? await valueFX(date) : {};
@@ -678,64 +477,6 @@ function purchaseForm(p) {
         render();
       });
       sum();
-    },
-  );
-}
-function valueForm(p, old) {
-  openModal(
-    '<h3>' +
-      L(old ? 'Değerlemeyi düzenle' : 'Yeni değerleme', old ? 'Edit valuation' : 'New valuation') +
-      '</h3><div class="mlform"><div class="fields2">' +
-      field('vdate', 'Değerleme tarihi|Valuation date', old?.date || todayISO(), 'date') +
-      field('vamount', 'Piyasa değeri|Market value', old?.amount ?? '') +
-      '</div>' +
-      field('vnote', 'Kaynak / not|Source / note', old?.note || '', 'text') +
-      '<p class="small muted">' +
-      L(
-        'Tarihsel kur saklanır; kur alınamazsa daha sonra tamamlayabilirsiniz.',
-        'Historical exchange rates are saved; missing rates can be filled later.',
-      ) +
-      '</p><div class="row formfoot">' +
-      (old ? mb('vdelete', 'Sil|Delete', 'danger') : '') +
-      mb('exit', 'Vazgeç|Cancel') +
-      mb('ok', 'Kaydet|Save', 'primary') +
-      '</div></div>',
-    () => {
-      mc('exit', requestCloseModal);
-      async function persist(rows) {
-        rows.sort((a, b) => a.date.localeCompare(b.date));
-        const v = rows.at(-1);
-        await save('props', {
-          ...propById(p.id),
-          valuations: rows,
-          valuation: v?.amount ?? null,
-          asof: v?.date ?? '',
-        });
-        closeModal();
-        render();
-      }
-      if (old)
-        mc('vdelete', async () => {
-          if (confirm(L('Değerleme silinsin mi?', 'Delete valuation?')))
-            await persist(valueRows(propById(p.id)).filter(v => v.id !== old.id));
-        });
-      mc('ok', async () => {
-        const date = mv('vdate'),
-          amount = mn('vamount');
-        if (!Mortgage.valid(date) || date > todayISO() || !(amount > 0) || !Number.isFinite(amount))
-          throw Error(L('Geçerli tarih ve pozitif değer girin.', 'Enter a valid date and positive amount.'));
-        const rows = valueRows(propById(p.id)).filter(v => v.id !== old?.id);
-        if (rows.some(v => v.date === date))
-          throw Error(
-            L('Bu tarihte değerleme var; o satırı düzenleyin.', 'A valuation exists for that date.'),
-          );
-        const fx =
-          old?.date === date && old.rates
-            ? { rates: old.rates, rateDate: old.rateDate, rateSource: old.rateSource }
-            : await valueFX(date);
-        rows.push({ id: old?.id || uid(), date, amount, note: mv('vnote').trim(), ...fx });
-        await persist(rows);
-      });
     },
   );
 }
@@ -2027,6 +1768,8 @@ function validatePropertyHistory(p, bad) {
           !v ||
           (v.id != null && (!Mortgage.valid(v.date) || !finite(v.amount) || !validId(v.id))) ||
           (v.id == null && (!finite(v.amount) || typeof v.date !== 'string')) ||
+          (v.title != null && (typeof v.title !== 'string' || v.title.length > 200)) ||
+          (v.pin != null && typeof v.pin !== 'boolean') ||
           (v.rates && (!finite(v.rates.TRY) || !finite(v.rates.USD) || !v.rates.TRY || !v.rates.USD)),
       ))
   )

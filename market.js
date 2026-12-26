@@ -26,6 +26,9 @@ const isFlat = p => ['apartment', 'unit', 'condo', 'studio'].includes(p.property
 const saKey = s => trKey(String(s || '').replace(/^\s*mt\.?\s+/i, 'mount '));
 /** Suburb'ü yazılmış Avustralya evi */
 const saWanted = p => !p.deleted && !p.archived && Countries.normalize(p.country) === 'AU' && p.use !== 'land' && !!saKey(specOf(p).hood);
+/** ZIP'i yazılmış ABD evi */
+const zipOf = p => (/^\s*(\d{5})/.exec(String(specOf(p).zip || '')) || [])[1] || '';
+const usWanted = p => !p.deleted && !p.archived && Countries.normalize(p.country) === 'US' && p.use !== 'land' && !!zipOf(p);
 const specOf = p => (p.spec && typeof p.spec === 'object' ? p.spec : {});
 const marketOf = p => {
   const m = p.market && typeof p.market === 'object' ? p.market : {};
@@ -40,13 +43,16 @@ const Market = {
   feed: null, // {fetched, at, rent, sale, national, deposit, status, error}
   _c: new Map(),
   sa: null, // Güney Avustralya: {id, fetched, rent:{çeyrek sonu:{suburb:{h3:…}}}, sale:{q:[…], s:{SUBURB:{m,n}}}}
+  us: null, // Zillow: {id, fetched, at, z:{ZIP:{m:['YYYY-MM'…], h:[ev], c:[daire], r:[kira]}}}, yalnız kendi ZIP'lerin
   _sm: null,
   async load() {
-    if (this.feed && this.sa) return;
+    if (this.feed && this.sa && this.us) return;
     const feed = (await DB.get('meta', 'marketFeed')) || { id: 'marketFeed' },
-      sa = (await DB.get('meta', 'saFeed')) || { id: 'saFeed' };
+      sa = (await DB.get('meta', 'saFeed')) || { id: 'saFeed' },
+      us = (await DB.get('meta', 'usFeed')) || { id: 'usFeed', z: {} };
     this.feed ||= feed;
     this.sa ||= sa;
+    this.us ||= us;
     // Tablolar gelmeden çizilmiş ekranın ara hesapları kalmasın
     this._sm = null;
     this._c.clear();
@@ -99,6 +105,55 @@ const Market = {
     this._c.clear();
     await DB.put('meta', next);
     return true;
+  },
+  /** Zillow ZIP dosyaları: ZIP'in ilk üç rakamına göre bölünmüş; içinden kendi ZIP'in alınır. true = yeni veri geldi */
+  async refreshUS(force = false) {
+    await this.load();
+    const today = todayISO(),
+      zips = [...new Set(D.props.filter(usWanted).map(zipOf))].sort(),
+      want = today + zips.join();
+    if (!zips.length || (!force && (this._triedUS === want || (this.us.fetched === today && zips.every(z => z in this.us.z))))) return false;
+    this._triedUS = want;
+    const z = { ...this.us.z },
+      list = x => Array.isArray(x) && x.every(v => v === 0 || (typeof v === 'number' && v > 0 && v < 1e9));
+    let got = 0,
+      at = this.us.at || '';
+    for (const part of [...new Set(zips.map(x => x.slice(0, 3)))])
+      try {
+        const r = await fetch(this.url(`zillow/${part}.json`), { referrerPolicy: 'no-referrer', cache: 'no-store', signal: rateTimeout() }),
+          j = r.ok ? await r.json() : null;
+        if (j?.app !== 'mulk-defteri-zillow' || !Array.isArray(j.m) || !j.m.every(k => /^\d{4}-(0[1-9]|1[0-2])$/.test(k))) continue;
+        for (const k of zips.filter(x => x.startsWith(part))) {
+          const x = j.z?.[k];
+          z[k] = { m: j.m, ...Object.fromEntries(['h', 'c', 'r'].filter(t => list(x?.[t]) && x[t].length === j.m.length).map(t => [t, x[t]])) };
+        }
+        at = String(j.at || '').slice(0, 25);
+        got++;
+      } catch {}
+    if (!got) return false;
+    this.us = { id: 'usFeed', fetched: today, at, z };
+    this._c.clear();
+    await DB.put('meta', this.us);
+    return true;
+  },
+  /** Evin ZIP'inin Zillow çizgisi. Dairede ZIP'in daire serisi, yoksa bütün evler */
+  usLine(p, kind) {
+    if (!usWanted(p)) return [];
+    const k = `us:${kind}:${p.id}:${p.updatedAt || 0}`;
+    if (!this._c.has(k)) {
+      const x = this.us?.z?.[zipOf(p)] || {},
+        pts = t => (x[t] ? this.points(Object.fromEntries(x.m.map((q, i) => [q, x[t][i] * (t === 'r' ? 1 : 100)]))) : []);
+      let out = kind === 'rent' ? pts('r') : isFlat(p) ? pts('c') : pts('h'),
+        flat = kind === 'sale' && isFlat(p);
+      if (kind === 'sale' && out.length < 6) {
+        out = pts('h');
+        flat = false;
+      }
+      out = out.length < 6 ? [] : out;
+      out.flat = flat;
+      this._c.set(k, out);
+    }
+    return this._c.get(k);
   },
   /** Suburb kira raporu: [{date, w}] haftalık ortanca */
   saRents(p) {
@@ -219,7 +274,7 @@ const Market = {
     const co = Countries.normalize(p.country),
       mine = this.smooth(this.points(marketOf(p).idx[kind])),
       reg = co === 'TR' ? regionOf(specOf(p).city) : '',
-      hood = co === 'AU' && kind === 'sale' ? this._saLine(p) : [],
+      hood = co === 'US' ? this.usLine(p, kind) : co === 'AU' && kind === 'sale' ? this._saLine(p) : [],
       good = [mine, reg ? this.line(kind, reg) : [], hood].filter(x => x.length > 1),
       wide = [kind === 'rent' ? (co === 'TR' ? this.line('rent', 'TR') : []) : co === 'TR' ? this.line('sale', 'TR') : this.hpiLine(co), kind === 'rent' ? this.line('national', co) : this.hpiLine(co)].filter(x => x.length > 1);
     return { good, wide, mine: mine.length > 1, reg, hood: hood.length > 1 };
@@ -354,9 +409,9 @@ const Market = {
 
   /* ---------- Kur geçmişi: her yılın 1 Ocak ve 1 Temmuz'u ---------- */
   fx: new Map(),
-  async prepareFX(p) {
+  async prepareFX(p, more = []) {
     const today = todayISO(p),
-      first = [acqOf(p).date, ...staysOf(p).map(s => s.from), leasesOf(p)[0]?.from].filter(Boolean).sort()[0],
+      first = [acqOf(p).date, ...staysOf(p).map(s => s.from), leasesOf(p)[0]?.from, ...more].filter(Boolean).sort()[0],
       need = [];
     if (!first) return;
     for (let y = +first.slice(0, 4); y <= +today.slice(0, 4); y++) for (const d of [`${y}-01-01`, `${y}-07-01`]) if (d <= today) need.push(d);
@@ -484,7 +539,7 @@ function validateMarket(p, bad) {
   if (p.acq?.funds !== undefined && (!Array.isArray(p.acq.funds) || p.acq.funds.length > 50 || p.acq.funds.some(f => !obj(f) || !id(f.id) || !FUND_KINDS[f.kind] || !num(f.amount) || f.amount <= 0 || (f.pct != null && (!num(f.pct) || f.pct <= -100 || f.pct > 1000))))) bad(L('peşinat kaynağı', 'deposit source'));
   if (p.market !== undefined) {
     const m = p.market,
-      rows = a => a === undefined || (Array.isArray(a) && a.length <= 2000 && a.every(x => obj(x) && id(x.id) && Mortgage.valid(x.date) && num(x.amount) && x.amount > 0 && (x.per == null || ['m', 'w'].includes(x.per)) && txt(x.note) && txt(x.src))),
+      rows = a => a === undefined || (Array.isArray(a) && a.length <= 2000 && a.every(x => obj(x) && id(x.id) && Mortgage.valid(x.date) && num(x.amount) && x.amount > 0 && (x.per == null || ['m', 'w'].includes(x.per)) && txt(x.note) && txt(x.src) && txt(x.title) && (x.pin == null || typeof x.pin === 'boolean'))),
       tab = t => t === undefined || (obj(t) && Object.keys(t).length <= 1200 && Object.entries(t).every(([k, v]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k) && num(v) && v > 0));
     if (!obj(m) || !rows(m.comps) || !rows(m.est) || (m.idx !== undefined && (!obj(m.idx) || !tab(m.idx.rent) || !tab(m.idx.sale))) || (m.cut != null && !num(m.cut)) || (m.adj != null && !num(m.adj)) || (m.ret != null && !num(m.ret)) || !txt(m.idxSrc)) bad(L('piyasa verisi', 'market data'));
   }

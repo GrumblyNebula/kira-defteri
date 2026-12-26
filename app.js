@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.45.0';
+const APP_VERSION = '0.46.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -962,6 +962,7 @@ function openModal(html, onMount) {
   modalBack = pendingBack;
   pendingBack = null;
   frameModal($('#modalBody'));
+  Help.modal($('#modalBody'));
   m.classList.remove('hidden');
   document.body.classList.add('modal-active');
   $('#modalBody').scrollTop = 0;
@@ -1105,6 +1106,7 @@ function render() {
     Simple.ozetEnd();
   }
   Simple.after();
+  Help.place();
   const rem = $('[data-view="hatirlat"]');
   $('.notice-dot', rem)?.remove();
   rem.insertAdjacentHTML('beforeend', noticeBadge(actionNotices().length));
@@ -3890,6 +3892,7 @@ function viewAyar() {
         <option value="glass-dark">Cam · gece</option>
       </select></label>
       ${Simple.settingsHTML()}
+      <label class="fld"><span>${L('AU vergi mukimliği başlangıcı (bütün evler için)', 'AU tax residency start (all homes)')}</span><input class="inp" type="date" id="aResident" value="${esc(residentFrom())}"><small class="sv-hint">${L('Bu günden önce alınan evlerde CGT maliyet tabanı o günkü değerdir; o tarihli ev değeri kendiliğinden sabitlenir. Yol göstericidir, muhasebecine teyit ettir.', 'For homes bought before this day the CGT cost base is the value on that day; a home value with that date is pinned by itself. Guidance only; confirm with your accountant.')}</small></label>
       <label class="fld"><span>Dil / Language</span>
       <select class="sel" id="aLang" data-no-i18n>
         <option value="tr">Türkçe</option>
@@ -3912,9 +3915,20 @@ function viewAyar() {
       <button class="btn block" id="aRelocate">${L('Belgeleri klasör yapısına göre düzenle', 'Arrange documents by folder layout')}</button>
       <label class="btn block" style="text-align:center">Yedek / kurulum dosyası içe aktar<input type="file" id="aImp" accept="application/json,.json" hidden></label>
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
+    <button type="button" class="btn block help-all" id="aHelp">${Help.mark} ${L('Yardım', 'Help')}</button>
     ${AppIcons.settingsHTML()}
     <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
   Simple.bindSettings();
+  $('#aHelp').onclick = () => Help.open();
+  $('#aResident').onchange = async e => {
+    const v = e.target.value;
+    if (v && (!Mortgage.valid(v) || v > todayISO())) {
+      e.target.value = residentFrom();
+      return toast(L('Mukimlik tarihini kontrol et.', 'Check the residency date.'));
+    }
+    await Shared.setResident(v);
+    toast(L('Kaydedildi', 'Saved'));
+  };
   $('#aHomeTZ').onchange = e => {
     store('homeTZ', e.target.value || null);
     toast(L('Saat dilimi kaydedildi', 'Time zone saved'));
@@ -4187,7 +4201,7 @@ async function runPcloudTest() {
   line(null, "Test bitti. Bu sonuçları kopyalayıp Claude'a gönderebilirsin.");
 }
 
-function propForm(init = {}) {
+function propForm(init = {}, { focus } = {}) {
   const isEdit = !!init.id;
   const p = { name: '', country: 'TR', currency: 'TRY', folder: '', ...init };
   const code0 = Countries.normalize(p.country) || 'TR';
@@ -4201,7 +4215,7 @@ function propForm(init = {}) {
       D.tx.some(t => t.propertyId === p.id) ||
       D.taxes.some(t => t.propertyId === p.id));
   openModal(
-    `<div class="spread"><h3>${isEdit ? 'Mülkü düzenle' : 'Yeni mülk'}</h3><button class="link" id="pClose">Kapat</button></div>
+    `<div class="spread"><h3 data-help="bilgiler">${isEdit ? 'Mülkü düzenle' : 'Yeni mülk'}</h3><button class="link" id="pClose">Kapat</button></div>
     <label class="fld"><span>Ad (Excel dosya adında kullanılır)</span><input class="inp" id="pName" value="${esc(p.name)}" placeholder="Örn. Deniz evi" maxlength="40"></label>
     <label class="fld"><span>${L('Yapı türü', 'Property type')}</span><select class="sel" id="pType"><option value="">${L('Belirtilmedi', 'Unspecified')}</option>${HomeIcons.types.map(({ id, label }) => `<option value="${id}" ${id === p.propertyType ? 'selected' : ''}>${esc(L(label[0], label[1]))}</option>`).join('')}</select></label><fieldset class="icon-pick"><legend>Kart simgesi</legend>${HomeIcons.choices
       .map(
@@ -4227,6 +4241,7 @@ function propForm(init = {}) {
       .map(c => `<option value="${c}" ${c === p.currency ? 'selected' : ''}>${CURS[c].label}</option>`)
       .join('')}</select></label></div>
     <label class="fld"><span>${L('Saat dilimi (evin yerel saati)', 'Time zone (local time of the property)')}</span><select class="sel" id="pTZ">${tzOptions(p.tz || '', L('Ülkeye göre', 'By country'))}</select></label>
+    ${isEdit ? `<section class="formgroup" id="pAcq"><div class="spread"><h4>${L('Alış bilgileri', 'Purchase details')}</h4><button type="button" class="btn small" id="pAcqEdit">${acqOf(p).price > 0 ? L('Düzenle', 'Edit') : L('Gir', 'Enter')}</button></div>${acqFactsHTML(p)}</section>` : ''}
     ${specFieldsHTML(p)}
     ${used ? '<p class="muted small" style="margin-top:-4px">Bu evin kayıtları olduğu için para birimi kilitli (eski kayıtların tutarları bozulmasın).</p>' : ''}
     <label class="fld"><span>pCloud klasörü (Gayrimenkul altındaki yol)</span><input class="inp" id="pFolder" value="${esc(p.folder)}" placeholder="${esc(Countries.get(code0).folder)}/Şehir/KİRALAMA" autocapitalize="off"></label>
@@ -4234,6 +4249,14 @@ function propForm(init = {}) {
     <div class="row" style="justify-content:space-between">${isEdit ? '<button class="btn danger" id="pDel">Sil</button> <button class="btn" id="pArchive">' + L(p.archived ? 'Arşivden çıkar' : 'Arşivle', p.archived ? 'Restore' : 'Archive') + '</button>' : '<span></span>'}<button class="btn primary" id="pSave">Kaydet</button></div>`,
     el => {
       $('#pClose', el).onclick = closeModal;
+      if (isEdit) {
+        $('#pAcqEdit', el).onclick = () => {
+          if ($('#modalBody').dataset.dirty === '1' && !window.confirm(L('Kaydedilmemiş değişiklikler silinsin mi?', 'Discard unsaved changes?'))) return;
+          withBack(() => propForm(propById(p.id) || p), () => purchaseForm(propById(p.id) || p));
+        };
+        fillAcqWorth(p, el);
+        if (focus) $(focus, el)?.scrollIntoView({ block: 'start' });
+      }
       $('#pType', el).onchange = e => {
         const match = $('input[name="pIcon"][value="' + e.target.value + '"]', el);
         if (match) match.checked = true;
@@ -5189,6 +5212,11 @@ const Sync = {
       } catch (e) {
         console.warn(e);
       }
+      try {
+        if (await Shared.sync(vid)) changed = true;
+      } catch (e) {
+        console.warn(e);
+      }
       step = 'Excel arşivi';
       const workbooks = manual ? await syncWorkbooks(selectedPeriod) : 0;
       await weeklyBackup(false); // hata eşitlemeyi durdurmaz, kartta gösterilir
@@ -5364,6 +5392,8 @@ async function fillMissingRates({ quiet = true } = {}) {
 async function syncAndFillRates() {
   await Sync.run(false);
   await fillMissingRates();
+  // Ayda bir RentCast (anahtar bu cihazdaysa ve ilk sorgu elle yapıldıysa)
+  RentCast.auto().catch(console.warn);
 }
 
 async function init() {
@@ -5418,6 +5448,7 @@ async function init() {
     if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
   } catch {}
   await loadAll();
+  await Shared.load();
   const migrated = await migrateData();
   // Açık bir pencerenin ya da yarım formun yerine geçmesin: boşalana kadar bekler
   const askRelocate = () => (!$('#modal').classList.contains('hidden') || S.view === 'leaseform' ? setTimeout(askRelocate, 4000) : docsRelocationPrompt());
@@ -5461,7 +5492,7 @@ async function init() {
   window.addEventListener('popstate', e => {
     Nav.pops++;
     const st = e.state;
-    if (closeTimelineFull()) return Nav.push();
+    if (Help.close() || closeTimelineFull()) return Nav.push();
     if (!$('#modal').classList.contains('hidden')) {
       modalStepBack();
       Nav.push();
