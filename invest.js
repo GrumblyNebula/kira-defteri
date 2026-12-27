@@ -702,11 +702,11 @@ function goldCardHTML() {
   const g = ExtraData.gold || {},
     last = ExtraData.goldLast();
   return `<p class="small">${L('Altın fiyatı freegoldapi (2013–2021 aylık) ve xaus’tan (son 5 yıl günlük) gelir.', 'Gold prices come from freegoldapi (monthly 2013–2021) and xaus (daily, last 5 years).')}</p>
-  ${ms('Son fiyat|Latest price', last ? `${fmtNum(Math.round(last[1]))} $/ons · ${fmtDate(last[0])}` : '—')}${g.error ? `<p class="small late">${esc(g.error)}</p>` : ''}
-  <label class="fld" style="margin-top:8px"><span>${L('Altın fiyatı elle (ay ve USD/ons) — eksik aylar için', 'Gold price override (month and USD/oz) — for missing months')}</span><div class="row"><input class="inp" id="goldMonth" type="month"><input class="inp" id="goldPrice" inputmode="decimal" placeholder="USD/ons"><button class="btn small" id="goldAdd">${L('Ekle', 'Add')}</button></div></label>
+  ${ms('Son fiyat|Latest price', last ? `${fmtNum(last[1] / GRAM_PER_OZ)} $/gr · ${fmtDate(last[0])}` : '—')}${g.error ? `<p class="small late">${esc(g.error)}</p>` : ''}
+  <label class="fld" style="margin-top:8px"><span>${L('Altın fiyatı elle (ay ve 24 ayar gramın USD fiyatı) — eksik aylar için', 'Gold price override (month and USD per gram, 24 carat) — for missing months')}</span><div class="row"><input class="inp" id="goldMonth" type="month"><input class="inp" id="goldPrice" inputmode="decimal" placeholder="USD/gr"><button class="btn small" id="goldAdd">${L('Ekle', 'Add')}</button></div></label>
   <div class="small muted" id="goldList">${Object.entries(ExtraData.manual?.gold || {})
     .sort()
-    .map(([k, p]) => `${esc(k)}: ${fmtNum(p)} $ <button class="link" data-golddel="${esc(k)}">×</button>`)
+    .map(([k, p]) => `${esc(k)}: ${fmtNum(p / GRAM_PER_OZ)} $/gr <button class="link" data-golddel="${esc(k)}">×</button>`)
     .join(' · ')}</div>
   <div class="row" style="margin-top:8px"><button class="btn" id="extraRefresh">${L('Verileri yenile', 'Refresh data')}</button></div>`;
 }
@@ -715,7 +715,8 @@ function bindGoldCard(box, redraw) {
     const k = $('#goldMonth', box).value,
       p = parseAmount($('#goldPrice', box).value);
     if (!/^\d{4}-\d{2}$/.test(k) || !(p > 0)) return toast(L('Ay ve fiyatı kontrol et.', 'Check month and price.'));
-    ExtraData.manual.gold = { ...(ExtraData.manual.gold || {}), [k]: p };
+    // Kayıt eskisi gibi USD/ons durur (eski girişler ve öteki cihazlar bozulmasın); yalnız ekranda gram
+    ExtraData.manual.gold = { ...(ExtraData.manual.gold || {}), [k]: p * GRAM_PER_OZ };
     await ExtraData.saveManual();
     redraw();
   };

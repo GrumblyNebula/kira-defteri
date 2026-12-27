@@ -190,7 +190,7 @@ function valueSeries(p, kind) {
   for (let i = mIdx(first) + 1; i <= mIdx(today); i++) days.add(mKey(i) + '-01');
   return { pts: [...days].sort().map(d => ((r => ({ d, v: r.v, est: r.wide }))(Market.walk(p, kind === 'home' ? 'sale' : 'rent', A, mPos(d))))), marks: marks.filter(m => m.d >= first) };
 }
-/** Tutarı o günün kuruyla birime çevir; altın ons */
+/** Tutarı o günün kuruyla birime çevir; altın gram */
 function valueUnit(v, cur, unit, d, rates) {
   if (cur === unit) return v;
   const to = unit === 'XAU' ? 'USD' : unit,
@@ -198,13 +198,12 @@ function valueUnit(v, cur, unit, d, rates) {
     x = cur === to ? v : q ? (v * q[cur]) / q[to] : (r => (r ? v * r : null))(Market.rate(cur, to, d));
   if (x == null || unit !== 'XAU') return x;
   const g = d >= todayISO() ? ExtraData.goldLast()?.[1] : ExtraData.goldUSD(d) || (daysBetween(ExtraData.goldLast()?.[0] || '1970-01-01', d) < 60 ? ExtraData.goldLast()?.[1] : null);
-  return g ? x / g : null;
+  return g ? (x / g) * GRAM_PER_OZ : null;
 }
 const valueTxt = (v, u) => {
   if (v == null) return '—';
   if (u !== 'XAU') return mkMoney(v, u);
-  const n = v.toLocaleString(I18N.locale(), { maximumFractionDigits: v < 10 ? 2 : 1 });
-  return L(`${n} ons`, `${n} oz`);
+  return v.toLocaleString(I18N.locale(), { maximumFractionDigits: v < 10 ? 2 : v < 1000 ? 1 : 0 }) + ' gr';
 };
 
 /** Para birimi çarkı: kaydırınca ya da dokununca döner, ortadaki seçilir */

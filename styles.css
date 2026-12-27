@@ -3664,7 +3664,7 @@ input[type='time']::-webkit-date-and-time-value {
   margin-right: auto;
 }
 .modal.kb .sheet {
-  max-height: 100%;
+  max-height: calc(100% - var(--safe-t, 0px));
 }
 .modal.kb .m-foot {
   padding-bottom: 10px;

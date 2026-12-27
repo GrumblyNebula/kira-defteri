@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.46.0';
+const APP_VERSION = '0.46.1';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -915,25 +915,48 @@ function modalStepBack() {
   ($('#cNo', body) || $('.m-back', body))?.click();
 }
 /** Klavye açıkken pencere ve alt çubuk klavyenin üstünde kalsın */
+const typingIn = () => !!document.activeElement?.matches?.('input, textarea, select');
+let idleSize = { w: 0, h: 0 };
+/** Klavyenin kapladığı yükseklik. iPhone'da klavye açılınca innerHeight da küçülebiliyor;
+    bu yüzden yazılmıyorken ölçülen boy da hesaba katılır. */
+function keyboardGap(v) {
+  const now = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  if (!typingIn() || idleSize.w !== window.innerWidth) idleSize = { w: window.innerWidth, h: now };
+  return Math.max(now, idleSize.h) - v.height;
+}
+/** Yazılan kutu başlığın ya da alt düğmelerin arkasında kaldıysa pencerenin içinde ortaya getir */
+function showFocused() {
+  const el = document.activeElement,
+    s = $('#modalBody');
+  if (!typingIn() || !s?.contains(el)) return;
+  const r = el.getBoundingClientRect(),
+    b = s.getBoundingClientRect(),
+    top = Math.max(b.top, $('.m-head', s)?.getBoundingClientRect().bottom ?? b.top),
+    bottom = Math.min(b.bottom, $('.m-foot', s)?.getBoundingClientRect().top ?? b.bottom);
+  if (r.top < top || r.bottom > bottom) s.scrollTop += (r.top + r.bottom) / 2 - (top + bottom) / 2;
+}
 function fitKeyboard() {
   const v = window.visualViewport,
     m = $('#modal');
   if (!v || !m) return;
-  const kb = v.scale > 1.05 ? 0 : Math.max(0, Math.round(window.innerHeight - v.height - v.offsetTop)),
-    on = v.scale <= 1.05 && window.innerHeight - v.height > 80;
+  const full = Math.max(window.innerHeight, document.documentElement.clientHeight),
+    kb = v.scale > 1.05 ? 0 : Math.max(0, Math.round(full - v.height - v.offsetTop)),
+    gap = keyboardGap(v),
+    was = m.style.height,
+    on = v.scale <= 1.05 && gap > 80;
   m.classList.toggle('kb', on);
   m.style.top = on ? v.offsetTop + 'px' : '';
   m.style.height = on ? v.height + 'px' : '';
   m.style.bottom = on ? 'auto' : '';
   document.documentElement.style.setProperty('--kb', (on ? kb : 0) + 'px');
+  if (on && was !== m.style.height) showFocused();
   settleBars();
 }
 /** iPhone: klavye kapandıktan sonra ekran kaymış kalabiliyor; sabit çubuklar da onunla yukarı kayıyor.
     Önce sayfayı bir piksel oynatıp düzelttir, yine kaymışsa çubukları kayma kadar geri indir. */
 const barShift = () => {
-  const v = window.visualViewport,
-    typing = !!document.activeElement?.matches?.('input, textarea, select');
-  if (!v || v.scale > 1.05 || (typing && window.innerHeight - v.height > 80)) return 0;
+  const v = window.visualViewport;
+  if (!v || v.scale > 1.05 || (typingIn() && keyboardGap(v) > 80)) return 0;
   return v.offsetTop > 1 ? Math.round(v.offsetTop) : 0;
 };
 const setBars = px => {
@@ -955,6 +978,8 @@ function settleBars(nudge = false) {
 }
 window.visualViewport?.addEventListener('resize', fitKeyboard);
 window.visualViewport?.addEventListener('scroll', fitKeyboard);
+// iPhone bazen klavye açılırken olay göndermiyor ya da eski ölçüyle gönderiyor: açılış bitene kadar yeniden ölç
+if (window.visualViewport && matchMedia('(pointer: coarse)').matches) document.addEventListener('focusin', e => e.target.matches?.('input, textarea') && [120, 350, 700, 1200].forEach(t => setTimeout(fitKeyboard, t)));
 if (window.visualViewport && matchMedia('(pointer: coarse)').matches) document.addEventListener('focusout', e => e.target.matches?.('input, textarea') && settleBars(true));
 function openModal(html, onMount) {
   const m = $('#modal');

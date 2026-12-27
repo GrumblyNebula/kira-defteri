@@ -126,12 +126,17 @@
       for (const [k, v] of Object.entries(params))
         if (v !== undefined && v !== null) u.searchParams.set(k, v);
 
+      // Anahtar başlıkta değil POST gövdesinde gider: pCloud'un CORS izni 'Authorization' başlığını kapsamıyor,
+      // Firefox ve Edge isteği daha göndermeden durduruyor. Gövdede olduğu için adrese de yazılmaz.
+      const form = body ? new FormData() : new URLSearchParams();
+      form.append('access_token', c.token); // pCloud: alanlar dosyadan önce gelmeli
+      if (body) for (const [k, v] of body) form.append(k, v);
+
       let r;
       try {
         r = await fetch(u.href, {
-          method: body ? 'POST' : 'GET',
-          body: body || undefined,
-          headers: { Authorization: 'Bearer ' + c.token },
+          method: 'POST',
+          body: form,
           redirect: 'error',
           referrerPolicy: 'no-referrer',
           cache: 'no-store',
@@ -307,6 +312,7 @@
         return r.text();
       },
 
+      /** Son çare; başlıkla çalışır, yalnız iPhone'da (pCloud bu yöntemde anahtarı gövdeden kabul etmiyor) */
       async gettextfile_header(fileid) {
         if (!API_HOSTS.includes(PC.conf.host)) throw Error('Invalid host');
         const c = PC.conf;
