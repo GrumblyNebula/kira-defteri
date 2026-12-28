@@ -1,10 +1,13 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.46.1';
+const CACHE = 'kira-defteri-v0.48.0';
 const FILES = [
   './',
   'index.html',
   'styles.css',
+  'studio.css',
+  'terrace.svg',
+  'insights.js',
   'theme.js',
   'i18n.js',
   'i18n-en.js',
@@ -50,6 +53,10 @@ const FILES = [
   'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
 ];
+// User-chosen home-screen icons must also work after an offline restart.
+const ICONS = ['key','book','roofs','growth','pin'].flatMap(d =>
+  ['navy','teal','night','green','purple','red','blue','amber'].map(c => `icons/app/${d}-${c}.png`));
+FILES.push(...ICONS);
 const SHELL = new Set(FILES.map(file => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', e => {
@@ -76,6 +83,7 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(e.request)
       .then(r => {
+        if (r.status >= 500) return caches.match(e.request).then(m=>m||r);
         if (r.ok && !r.redirected) {
           const copy = r.clone();
           e.waitUntil(

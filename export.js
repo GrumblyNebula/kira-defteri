@@ -48,7 +48,7 @@
     return (
       a.date.localeCompare(b.date) ||
       (a.ek || 'zz').localeCompare(b.ek || 'zz') ||
-      a.desc.localeCompare(b.desc)
+      (a.desc || '').localeCompare(b.desc || '')
     );
   }
 
@@ -80,7 +80,7 @@
         if (t.amount === null || t.amount === undefined || t.amount === '')
           ws.set(`${L(3)}${r}`, null, S.todo);
         else ws.set(`${L(3)}${r}`, Number(t.amount), S.moneyIn);
-        if (t.rate) ws.set(`${L(4)}${r}`, Number(t.rate), S.rateIn);
+        if (t.currency === 'AUD' || t.rate > 0) ws.set(`${L(4)}${r}`, t.currency === 'AUD' ? 1 : Number(t.rate), S.rateIn);
         else ws.set(`${L(4)}${r}`, null, S.rateIn);
         ws.set(`${L(6)}${r}`, t.ek || '', S.center);
       } else {
@@ -91,7 +91,7 @@
       }
       ws.set(
         `${L(5)}${r}`,
-        { f: `IF(OR(${L(3)}${r}="",${L(4)}${r}=""),"",${L(3)}${r}*${L(4)}${r})` },
+        { f: `IF(OR(${L(3)}${r}="",${L(4)}${r}=""),"",ROUND(${L(3)}${r}*${L(4)}${r},2))` },
         S.money,
       );
     }
@@ -109,6 +109,33 @@
   function sourcesNote(txs) {
     const src = [...new Set(txs.filter(t => t.rateSource).map(t => t.rateSource))];
     return src.length ? 'Kur kaynakları: ' + src.join(', ') + ' (paranın yattığı gün).' : '';
+  }
+
+  // Keep purchase records visible but separate from operating cash flow.
+  function purchaseSheet(wb, txs, props, period) {
+    const rows = txs.filter(t => !t.pending && inPeriod(t,period) && Categories.isAcq(t)).sort(sortTx);
+    if (!rows.length) return;
+    const en = global.I18N?.lang === 'en';
+    const ws = wb.addSheet(en ? 'PURCHASES' : 'ALIŞ');
+    ws.freeze = 'A4';
+    ws.merge('A1:I1');
+    ws.set('A1',en ? 'Purchase payments and costs excluded from operating totals' : 'İşletme toplamı dışında tutulan alış ödemeleri ve masrafları', S.title);
+    ['TARİH','EV','KATEGORİ','AÇIKLAMA','PARA BİRİMİ','MEBLAĞ','KUR','AUD','BELGE'].forEach((h,i)=>{
+      ws.set(col(i+1)+'3',h,S.header);
+      ws.width(i+1,[14,24,22,40,17,18,15,18,14][i]);
+    });
+    rows.forEach((t,i)=>{
+      const r=i+4, home=props.find(p=>p.id===t.propertyId), cur=t.currency || home?.currency;
+      ws.set('A'+r,{date:t.date},S.dateIn);
+      ws.set('B'+r,home?.name || '',S.text);
+      ws.set('C'+r,t.category,S.text);
+      ws.set('D'+r,t.desc,S.text);
+      ws.set('E'+r,cur,S.center);
+      ws.set('F'+r,t.amount,S.moneyIn);
+      ws.set('G'+r,cur==='AUD'?1:t.rate || null,S.rateIn);
+      ws.set('H'+r,{f:`IF(OR(F${r}="",G${r}=""),"",ROUND(F${r}*G${r},2))`},S.money);
+      ws.set('I'+r,t.ek,S.center);
+    });
   }
 
   /** Bir evin dosyası. txs: o evin tüm aktif kayıtları */
@@ -141,7 +168,7 @@
         'GİDER',
         S.outHeader,
         pb,
-        mine.filter(t => t.type === 'out'),
+        mine.filter(t => t.type === 'out' && !Categories.isAcq(t)),
       );
       totals.push({ name: mo.name, t1, t2 });
       WIDTHS.forEach((w, i) => {
@@ -188,6 +215,7 @@
     'BCDEFG'.split('').forEach(c => ws.set(`${c}16`, { f: `SUM(${c}4:${c}15)` }, S.totalMoney));
     [14, 15, 15, 15, 15, 15, 15].forEach((w, i) => ws.width(1 + i, w));
     ws.set('A18', 'Yeşil = aylık sayfalardan gelen bağlantı.', S.note);
+    purchaseSheet(wb,txs,[prop],period);
     if (plan && plan.length) planSheet(wb, `${label} – ${prop.name}`, pb, plan, planNote);
     return { wb, filename: T(`${label} - ${prop.name} Gelir Gider.xlsx`) };
   }
@@ -209,8 +237,8 @@
       ws.set(`C${r}`, x.category || '', S.estText);
       ws.set(`D${r}`, x.desc || '', S.estText);
       ws.set(`E${r}`, x.type === 'in' ? Number(x.amount) : -Number(x.amount), S.estMoney);
-      ws.set(`F${r}`, x.rate ? Number(x.rate.toFixed(6)) : null, S.estRate);
-      ws.set(`G${r}`, { f: `IF(F${r}="","",E${r}*F${r})` }, S.estMoney);
+      ws.set(`F${r}`, x.rate ? Number(x.rate) : null, S.estRate);
+      ws.set(`G${r}`, { f: `IF(F${r}="","",ROUND(E${r}*F${r},2))` }, S.estMoney);
       ws.set(`H${r}`, x.state || 'planlı', S.estText);
       r++;
     }
@@ -236,11 +264,11 @@
     const months = periodMonths(period);
     const s = { gelir: 0, gider: 0, gelirA: 0, giderA: 0, netA: months.map(() => 0) };
     for (const t of txs) {
-      if (t.amount === null || t.amount === undefined || t.amount === '') continue;
+      if (Categories.isAcq(t) || t.amount === null || t.amount === undefined || t.amount === '') continue;
       const i = months.findIndex(m => key(m.y, m.m) === ym(t));
       if (i < 0) continue;
       const a = Number(t.amount),
-        aud = t.rate ? a * t.rate : 0;
+        aud = t.currency === 'AUD' ? a : t.rate > 0 ? Money.round(a * t.rate) : 0;
       if (t.type === 'in') {
         s.gelir = Money.add(s.gelir, a);
         s.gelirA = Money.add(s.gelirA, aud);
@@ -301,7 +329,7 @@
         const pl = plans[p.id] || [];
         ws.set(
           `J${r}`,
-          r2(pl.reduce((a, x) => a + (x.rate ? (x.type === 'in' ? 1 : -1) * x.amount * x.rate : 0), 0)),
+          Money.sum(pl, x => x.rate ? (x.type === 'in' ? 1 : -1) * x.amount * x.rate : 0),
           S.estMoney,
         );
         ws.set(`K${r}`, { f: `I${r}+J${r}` }, S.estMoney);
@@ -365,6 +393,7 @@
     w2.width(1, 12);
     for (let m = 0; m < 13; m++) w2.width(2 + m, 11);
 
+    purchaseSheet(wb,allTx,props,period);
     // ORTAK GİDERLER
     const w3 = wb.addSheet('ORTAK GİDERLER');
     w3.merge('A1:F1');

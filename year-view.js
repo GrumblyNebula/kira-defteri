@@ -181,19 +181,22 @@ function docsNotesView() {
 
 /* ---------- İşlem bekleyenler ---------- */
 /** Vadesi geçmiş bütün kalemler (12 ay sınırı yok) */
-function actionNotices(today = todayISO()) {
+function actionNotices(asOf) {
   const out = [];
+  const local = new Map(D.props.map(p=>[p.id,asOf || todayISO(p)]));
   const push = (p, date, id, label, group, extra) => {
-    if (p && !p.archived && date <= today) out.push({ p, date, id, label, group: p.id + '|' + group, ...extra });
+    if (p && !p.archived && date <= local.get(p.id)) out.push({ p, date, id, label, group: p.id + '|' + group, ...extra });
   };
   for (const t of D.tx) {
-    if (!t.pending || t.possibleDuplicate || t.date > today) continue;
+    if (!t.pending || t.possibleDuplicate || t.date > local.get(t.propertyId)) continue;
     const l = t.loanId ? loanBy(t.loanId) : null;
     if (t.loanId && (!l?.notify || l.closed)) continue;
     push(propById(t.propertyId), l ? addDays(t.date, l.delay || 0) : t.type === 'in' ? addDays(t.date, 3) : t.date, t.id, l ? l.name : t.desc, t.loanId || t.recurringId || t.desc, { t, loan: l, due: t.date });
   }
-  const first = addMonthsISO(today.slice(0, 7) + '-01', -11).slice(0, 7);
   for (const r of D.recurring) {
+    const today = local.get(r.propertyId);
+    if (!today) continue;
+    const first = addMonthKey(today.slice(0,7),-11);
     if (r.active === false) continue;
     const p = propById(r.propertyId);
     if (!p || p.archived || (r.type === 'in' && !isRental(p))) continue;

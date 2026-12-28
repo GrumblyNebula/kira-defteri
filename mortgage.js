@@ -100,6 +100,8 @@ const Mortgage = (() => {
       fail('monthlyBank', 'Aylık banka taksiti geçersiz', 'Invalid monthly bank payment');
     if (l.termMonths != null && (!Number.isInteger(l.termMonths) || l.termMonths < 1 || l.termMonths > 1200))
       fail('termMonths', 'Vade ay sayısı geçersiz', 'Invalid term months');
+    if (l.maturity && (!valid(l.maturity) || l.maturity <= l.first))
+      fail('maturity', 'Kredi bitiş tarihi ilk taksitten sonra olmalı', 'Loan end date must be after the first repayment');
     if (
       l.holidays != null &&
       (!Array.isArray(l.holidays) || l.holidays.length > 3000 || l.holidays.some(d => !valid(d)))

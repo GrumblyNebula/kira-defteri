@@ -9,8 +9,29 @@ const Help = (() => {
       'ozet',
       'Özet|Summary',
       'Seçtiğin dönemde bütün evlere giren ve çıkan para, bekleyen işler ve son yatan kiralar.|Money in and out of all homes for the chosen period, what is waiting, and recent rents.',
-      'Her kayıt, paranın geçtiği günün kuruyla Avustralya dolarına çevrilip toplanır. Onaylanmamış kayıtlar ve ev alış ödemeleri toplama girmez. Dönemi sağ üstten değiştirirsin.|Each entry is converted to Australian dollars at the rate of its own day. Unconfirmed entries and purchase payments are left out. Change the period at the top right.',
+      'Her kayıt, paranın geçtiği günün kuruyla Avustralya dolarına çevrilip toplanır. Gerçek modunda sadece onaylı işlemler yer alır. Alış kalemleri hariçtir. Kira listeleri bugüne göre, notlar ve portföy değerleri tüm mülkler için gösterilir. Dönemi sağ üstten değiştirirsin.|Each entry is converted to Australian dollars at the rate of its own day. Actuals include confirmed entries only. Purchases are excluded. Rent lists are relative to today. Notes and portfolio values cover all properties. Change the period at the top right.',
       '12.000 A$ kira geldi, 4.500 A$ gider çıktı: elde 7.500 A$ kaldı.|A$12,000 rent came in and A$4,500 went out, so A$7,500 is left.',
+    ),
+    T(
+      'cash',
+      'Aylık nakit akışı|Monthly cash flow',
+      'Her çift sütun bir ayı gösterir. Soldaki gelir, sağdaki gider. Aya dokun veya ok tuşlarıyla ilerle. Alttaki ok o ayın kayıtlarını açar.|Each pair is one month. Income is on the left and spending on the right. Tap or use the arrow keys. The button below opens that month’s entries.',
+      'Net, gelirden gider çıkarılınca kalandır. Alış kalemleri ve kuru eksik tutarlar hariçtir. Gerçek görünümde onaylı işlemler, projeksiyonda ayrıca bekleyen ve planlanan işlemler bulunur. Çizgi olan ayda hesaplanabilir kayıt yoktur.|Net is income less expenses. Purchases and entries without a rate are excluded. Actuals use confirmed entries. Projections add pending and scheduled items. A dash means no usable entries.',
+      'Mayısta 1.500 A$ gelir ve 1.900 A$ gider varsa net −400 A$ olur. Veri tablosunda bütün ayları karşılaştırabilirsin.|With A$1,500 in and A$1,900 out in May, net cash flow is −A$400. Compare all months in the table.',
+    ),
+    T(
+      'flows',
+      'Yatırım grafikleri|Investment charts',
+      'Birikimli grafik ilk kayıttan seçtiğin aya kadar toplamları, yıllık sütunlar yalnız o yılın hareketini gösterir.|Cumulative lines show totals from the first entry to your chosen month. Yearly bars show activity in that year alone.',
+      'Harcamalara alış ve taksitler dahildir. Geçmiş vadeli onaysız taksitler plana göre sayılabilir. Kalan borç ve bugünkü değer, geçmiş nakit akışından ayrı tutulur. Net, gelen eksi harcanandır.|Spending includes the purchase and instalments. Past unconfirmed instalments may be assumed paid. Current debt and valuation are separate from historical cash flow. Net is receipts less spending.',
+      'Alışta 100.000 $ ödediysen ve sonra 12.000 $ kira aldıysan, başka gider yoksa birikimli net −88.000 $ olur. Evin değeri bu farkı değiştirmez.|With a $100,000 purchase, $12,000 rent and no other spending, cumulative net is −$88,000. The home value does not affect that figure.',
+    ),
+    T(
+      'balanceChart',
+      'Kredi bakiyesi|Loan balance',
+      'Plan başlangıcından son taksite kadar tahmini borç. Bir noktayı seçerek o tarihteki bakiyeyi görebilirsin.|Projected debt from the start of the plan to the last instalment. Select a point to see its balance.',
+      'Yatay eksen tarih, dikey eksen kalan borçtur. Plan vadesi gelen taksitlerin ödendiğini varsayar. Kesin bakiye için banka kayıtlarını kontrol et.|Time runs left to right and height is the remaining balance. The schedule assumes payments are made when due. Check your lender’s records for the actual balance.',
+      'İki tarih arasında 80.000 A$ tutarından 76.000 A$ tutarına inen çizgi, borcun 4.000 A$ azaldığını gösterir.|A drop from A$80,000 to A$76,000 means debt has fallen by A$4,000.',
     ),
     T(
       'kayitlar',
@@ -30,7 +51,7 @@ const Help = (() => {
       'sozlesme',
       'Sözleşmeler|Leases',
       'Evin kira sözleşmeleri, boş kaldığı ve ailenin oturduğu dönemler.|The home’s leases, plus vacant and family-use periods.',
-      'Kira kayıtları sözleşmeden doğar: tutarı, ödeme gününü ve tarihleri buraya bir kez yazarsın. Her yıl "Yenile" ile yeni sözleşme açılır. Malik ya da aile kullanımı boş sayılmaz.|Rent entries come from the lease: you type the amount, due day and dates once. Use “Renew” each year. Owner or family use does not count as vacant.',
+      'Kira kayıtları sözleşmeden doğar: tutarı, ödeme gününü ve tarihleri buraya bir kez yazarsın. Depozito taksitle alınacaksa taksit sayısını da yaz; günü gelmeyenler bekler, yatınca "Alındı" dersin. Her yıl "Yenile" ile yeni sözleşme açılır. Malik ya da aile kullanımı boş sayılmaz.|Rent entries come from the lease: you type the amount, due day and dates once. If the deposit comes in instalments, enter how many; later ones wait until you tap “Received”. Use “Renew” each year. Owner or family use does not count as vacant.',
       '1 Mart – 28 Şubat, aylık 20.000 ₺: uygulama 12 kira satırını kendisi hazırlar.|1 March – 28 February at ₺20,000 a month: the app prepares the 12 rent rows itself.',
     ),
     T(
@@ -51,7 +72,7 @@ const Help = (() => {
       'mortgage',
       'Mortgage|Mortgage',
       'Evin kredisi: kalan borç, sıradaki taksit, ödenen faiz ve bitiş tarihi.|The home’s loan: debt left, next payment, interest paid and end date.',
-      'Taksitin önce faizi ayrılır, kalanı borçtan düşer. Faiz değişikliği, ara ödeme ve offset "Hareketler"den girilir. Alttaki projeksiyon yalnız denemedir, kayıtları değiştirmez.|Each payment covers interest first; the rest reduces the debt. Enter rate changes, extra payments and offset under “Events”. The projection below is only a trial and changes nothing.',
+      'Taksitin önce faizi ayrılır, kalanı borçtan düşer. Faiz değişikliği, ara ödeme ve offset "Hareketler"den girilir. Değişken kredide bankadaki bitiş tarihini "Düzenle"den yazarsan, bu gidişle kaç yıl erken biteceği görünür. Alttaki projeksiyon yalnız denemedir, kayıtları değiştirmez.|Each payment covers interest first; the rest reduces the debt. Enter rate changes, extra payments and offset under “Events”. For a variable loan, add the bank’s end date under “Edit” to see how many years early it ends. The projection below is only a trial and changes nothing.',
       '1.000.000 ₺ borç, aylık %1 faiz, 25.000 ₺ taksit: 10.000 ₺ faize, 15.000 ₺ borca gider; kalan borç 985.000 ₺.|₺1,000,000 debt at 1% a month, ₺25,000 payment: ₺10,000 is interest, ₺15,000 reduces the debt to ₺985,000.',
     ),
     T(
@@ -160,7 +181,7 @@ const Help = (() => {
     const id = topicOf(),
       h = id && $('#view > .subhead h2, #view > .prop-head h2, #view > .ozet-head h2, #view > .record-heading h2, #view > .spread h2, #view > h2');
     if (!h) return;
-    $$('#view .help-q').forEach(x => x.remove());
+    $$('#view .help-q:not(.plot-help)').forEach(x => x.remove());
     const row = document.createElement('div');
     if (h.parentElement.id === 'view' || h.parentElement.matches('.subhead')) {
       // Tek başına duran başlık: satıra alınır

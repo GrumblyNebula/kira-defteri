@@ -4,7 +4,8 @@
 'use strict';
 const YR = { pick: {} };
 const YR_UNITS = ['USD', 'TRY', 'AUD'];
-const yrPct = (v, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v < 0 ? '−' : ''}%${Math.abs(v * 100).toLocaleString(I18N.lang === 'en' ? 'en-AU' : 'tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: Math.abs(v) >= 1 ? 0 : d })}`);
+const yrPct = (v, d = 1) => v == null || !Number.isFinite(v) ? '—' :
+  v.toLocaleString(I18N.locale(), {style:'percent',maximumFractionDigits:Math.abs(v)>=1 ? 0 : d});
 const yrUnit = () => (YR_UNITS.includes(invPrefs().unit) ? invPrefs().unit : 'USD');
 const yrEst = () => store('yrEst') !== false;
 
@@ -38,12 +39,12 @@ function yearRows(p, U = yrUnit(), useEst = yrEst()) {
   for (let y = +A.date.slice(0, 4); y <= +today.slice(0, 4); y++) {
     const a = [A.date, `${y}-01-01`].sort()[1],
       b = [today, `${y + 1}-01-01`].sort()[0];
-    if (a >= b) continue;
+    if (a > b || (a === b && !txs.some(t => t.date === a))) continue;
     const days = daysBetween(a, b),
       sum = { in: 0, out: 0 },
       items = {};
     for (const t of txs) {
-      if (t.date < a || (t.date >= b && !(b === today && t.date === today))) continue;
+      if (t.date < a || +t.date.slice(0, 4) !== y || t.date > b) continue;
       const v = invVal(t, U, false);
       if (v === null) {
         miss++;
@@ -66,7 +67,7 @@ function yearRows(p, U = yrUnit(), useEst = yrEst()) {
       gv = gave && gave.unit !== null ? gave.months.filter(m => m.k >= a.slice(0, 7) && m.k < b.slice(0, 7) + (b === today ? '~' : '')).reduce((s, m) => s + m.v * Market.rate(p.currency, U, m.k + '-15'), 0) : 0;
     rows.push({ y, a, b, days, months: Math.max(1, Math.round(days / 30.44)), full: days >= 360, sum, items, net, base, v0, v1, moved, rent, rentCost: net / moved, val, infl, plain: val === null ? null : plain, real: infl === null ? null : (1 + plain) / (1 + infl) - 1, est: both ? v0.est || v1.est : false, only: !both, gave: gv });
   }
-  const ok = rows.filter(r => r.real !== null),
+  const ok = rows.filter(r => r.days > 0 && r.real !== null),
     yrs = ok.reduce((s, r) => s + r.days, 0) / 365.25,
     full = ok.filter(r => r.full),
     pool = full.length ? full : ok,
@@ -80,18 +81,16 @@ function yearBarsHTML(z, y) {
     vals = z.rows.map(r => r.real ?? 0),
     hi = Math.max(0.02, ...vals),
     lo = Math.min(0, ...vals),
-    pb = lo < -0.004 ? 38 : 22,
-    // Tek bir uç yıl diğerlerini ezmesin
-    cap = Math.max(0.05, ...[...vals].sort((a, b) => b - a).slice(1, 3), hi / 3),
-    top = Math.min(hi, cap * 1.6),
-    span = top - Math.max(lo, -1) || 1,
-    Y = v => pt + ((H - pt - pb) * (top - Math.min(top, v))) / span;
+    pb = lo < 0 ? 38 : 22,
+    // Full signed range, without clipping outliers or negative values.
+    span = hi - lo || 1,
+    Y = v => pt + ((H - pt - pb) * (hi - v)) / span;
   return `<div class="yr-bars" role="tablist" aria-label="${L('Yıllar', 'Years')}">${z.rows
     .map(r => {
       const v = r.real ?? 0,
         y0 = Y(0),
         y1 = Y(v),
-        h = Math.max(3, Math.abs(y1 - y0)),
+        h = v === 0 ? 0 : Math.max(1, Math.abs(y1 - y0)),
         col = v >= 0 ? 'var(--yr-up)' : 'var(--yr-down)';
       return `<button type="button" role="tab" aria-selected="${r.y === y}" class="yr-bar${r.y === y ? ' on' : ''}" data-yr="${r.y}" aria-label="${r.y}: ${yrPct(r.real)}"><svg width="58" height="${H}" viewBox="0 0 58 ${H}" aria-hidden="true"><defs><pattern id="yh${r.y}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="${col}" opacity=".28"/><line x1="0" x2="0" y1="0" y2="7" stroke="${col}" stroke-width="5"/></pattern></defs><line x1="0" x2="58" y1="${y0}" y2="${y0}" stroke="currentColor" opacity=".25"/><rect x="13" width="32" y="${Math.min(y0, v >= 0 ? y0 - h : y0)}" height="${h}" rx="5" fill="${r.est ? `url(#yh${r.y})` : col}"/><text x="29" y="${v >= 0 ? Math.max(12, y0 - h - 6) : y0 + h + 13}" text-anchor="middle" font-size="12" fill="currentColor">${yrPct(r.real, 0)}</text><text x="29" y="${H - 5}" text-anchor="middle" font-size="12" font-weight="${r.y === y ? 700 : 400}" fill="currentColor">${r.y}</text></svg></button>`;
     })

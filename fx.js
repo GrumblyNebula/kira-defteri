@@ -32,7 +32,12 @@ const FX = {
   of(t, to) {
     if (!t || t.amount == null) return null;
     if (t.currency === to) return t.amount;
-    if (t.fx) return this.conv(t.amount, t.currency, to, t.fx);
+    // Ignore obsolete stamps while a changed date/currency is being refreshed.
+    if (to === 'AUD' && t.rate > 0 && isManualRate(t)) return Money.round(t.amount * t.rate);
+    if (t.fx && (!t.fx.on || t.fx.on === t.date) && (!t.fx.cur || t.fx.cur === t.currency)) {
+      const v = this.conv(t.amount, t.currency, to, t.fx);
+      if (v != null) return v;
+    }
     if (to === 'AUD' && t.rate) return Money.round(t.amount * t.rate);
     return null;
   },
@@ -41,6 +46,7 @@ const FX = {
     return (
       t &&
       !t.deleted &&
+      !isPeriodLocked(t.propertyId, t.date) &&
       !t.pending &&
       Number.isFinite(t.amount) &&
       Mortgage.valid(t.date) &&
@@ -55,6 +61,30 @@ const FX = {
     clearTimeout(this._timer);
     this._timer = setTimeout(() => this.backfill(), ms);
   },
+  // Read the current entry and its property lock after the network request.
+  // The whole check and the stamp share a single IndexedDB write transaction.
+  stamp(snapshot, rates) {
+    return new Promise((resolve,reject)=>{
+      const tx = DB.db.transaction(['tx','props'],'readwrite');
+      const rows = tx.objectStore('tx');
+      let changed = false;
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve(changed);
+      const get = rows.get(snapshot.id);
+      get.onsuccess = () => {
+        const cur = get.result;
+        if (!this.needs(cur) || cur.date !== snapshot.date || cur.currency !== snapshot.currency ||
+            cur.propertyId !== snapshot.propertyId) return;
+        const home = tx.objectStore('props').get(cur.propertyId);
+        home.onsuccess = () => {
+          const p = home.result;
+          if (!p || p.deleted || p.taxLocks?.some(l=>cur.date >= l.start && cur.date <= l.end)) return;
+          rows.put({ ...cur, fx:{on:cur.date,cur:cur.currency,d:rates.d,USD:rates.USD,TRY:rates.TRY} });
+          changed = true;
+        };
+      };
+    });
+  },
   async backfill() {
     if (this._busy || !DB.db) return 0;
     this._busy = true;
@@ -67,12 +97,11 @@ const FX = {
         const r = byDate.get(t.date);
         if (!r) continue;
         // updatedAt değişmez: diğer cihaz da kendi kurunu damgalar, düzenlemeleri ezmeyiz
-        await DB.put('tx', { ...t, fx: { on: t.date, cur: t.currency, d: r.d, USD: r.USD, TRY: r.TRY } });
-        n++;
+        if (await this.stamp(t,r)) n++;
       }
       if (n) {
         await loadAll();
-        render();
+        softRender();
       }
     } finally {
       this._busy = false;

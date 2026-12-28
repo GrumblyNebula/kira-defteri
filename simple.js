@@ -144,10 +144,7 @@ const Simple = (() => {
   /* ---------- Ekranlar ---------- */
   function ozet(all, due, scopeName, proj) {
     if (!on) return;
-    // Cümle en başta; yaklaşan ve son yatan kiralar hemen altında
-    const strip = $('#view .rent-strip'),
-      top = $('#view .ozet-head');
-    top.after(strip);
+    const top = $('#view .ozet-head');
     const net = all.inA - all.outA,
       m = v => whole(v, 'AUD'),
       late = due.filter(d => d.late).length;
@@ -172,7 +169,7 @@ const Simple = (() => {
   function yatirim(rows, tOut, tGot, o) {
     if (!on || !rows.length) return;
     head($('#view > .help-row, #view > h2'), [
-      L(`Bütün evlere <b>${fmtUnit(tOut, o.unit)}</b> harcandı, <b>${fmtUnit(tGot, o.unit)}</b> karşılığı var.`, `<b>${fmtUnit(tOut, o.unit)}</b> was spent on all homes, <b>${fmtUnit(tGot, o.unit)}</b> is there in return.`),
+      rows.some(r=>r.z.partial) ? L('Eksik veriler var. Aşağıdaki toplamlar yalnız hesaplanabilen tutarları içerir.', 'Some data is missing. The totals cover only amounts that can be calculated.') : L(`Bütün evlere <b>${fmtUnit(tOut, o.unit)}</b> harcandı, <b>${fmtUnit(tGot, o.unit)}</b> karşılığı var.`, `<b>${fmtUnit(tOut, o.unit)}</b> was spent on all homes, <b>${fmtUnit(tGot, o.unit)}</b> is there in return.`),
       (o.value ? L('Karşılık: gelen kiralar ve evlerin bugünkü değeri.', 'In return: rent received plus what the homes are worth today.') : L('Karşılık: yalnız gelen kiralar.', 'In return: rent received only.')) +
         ' ' +
         L('Aşağıdaki halka dolunca o ev kendine harcanan parayı çıkarmış demektir. Ayrıntı için eve dokun.', 'A full ring below means the home has earned back what was spent on it. Tap a home for details.'),
@@ -192,7 +189,8 @@ const Simple = (() => {
       use = useOf(p),
       left = z.outTotal - z.gotTotal;
     let say;
-    if (!z.outTotal) say = L('Bu ev için henüz harcama girilmemiş.', 'No spending has been entered for this home yet.');
+    if (z.partial) say = L('Eksik veriler yüzünden bu evin geri dönüş oranı henüz hesaplanamıyor.', 'Missing data prevents a payback calculation for this home.');
+    else if (!z.outTotal) say = L('Bu ev için henüz harcama girilmemiş.', 'No spending has been entered for this home yet.');
     else if (left <= 0) say = hasValue ? L('Gelen para ve evin bugünkü değeri, eve harcanan parayı <b>karşılıyor</b>.', 'Money received plus today’s home value <b>covers</b> what was spent.') : L('Bu ev, kendine harcanan parayı <b>çıkardı</b>.', 'This home has <b>earned back</b> what was spent on it.');
     else if (hasValue) say = L(`Gelen para ve evin bugünkü değeri, harcanan paranın <b>${pct(z.ratio)}</b> kadarını karşılıyor.`, `Money received plus today’s home value covers <b>${pct(z.ratio)}</b> of what was spent.`);
     else say = L(`Bu eve harcanan paranın <b>${pct(z.ratio)}</b> kadarı geri geldi.`, `<b>${pct(z.ratio)}</b> of the money spent on this home has come back.`);
@@ -247,7 +245,8 @@ const Simple = (() => {
       if (!b?.end) parts.push(name + L(`<b>${money(loanDebt(l))}</b> borç kaldı.`, `<b>${money(loanDebt(l))}</b> is left to pay.`));
       else if (b.annuity) parts.push(name + L(`<b>${b.next.length} taksit</b> kaldı, <b>${AYLAR[+b.end.slice(5, 7) - 1]} ${inYear(b.end.slice(0, 4))}</b> bitiyor.`, `<b>${b.next.length} payments</b> left, ending <b>${month(b.end)}</b>.`));
       else if (b.residual > 1) parts.push(name + L(`<b>${money(loanDebt(l))}</b> borç kaldı. Bu ödemeyle planın sonunda borç bitmiyor.`, `<b>${money(loanDebt(l))}</b> is left. At this payment it is not cleared by the end of the plan.`));
-      else parts.push(name + L(`Şimdiki ödeme ve faizle tahminen <b>${AYLAR[+b.end.slice(5, 7) - 1]} ${inYear(b.end.slice(0, 4))}</b> bitiyor.`, `At today’s payment and rate it should end around <b>${month(b.end)}</b>.`));
+      else parts.push(name + L(`Şimdiki ödeme ve faizle tahminen <b>${AYLAR[+b.end.slice(5, 7) - 1]} ${inYear(b.end.slice(0, 4))}</b> bitiyor.`, `At today’s payment and rate it should end around <b>${month(b.end)}</b>.`) +
+        (l.maturity ? L(` Sözleşmedeki bitiş <b>${AYLAR[+l.maturity.slice(5, 7) - 1]} ${l.maturity.slice(0, 4)}</b> (${loanFinishWord({ months: pjMonths(b.end, l.maturity) })}).`, ` The contract ends <b>${month(l.maturity)}</b> (${loanFinishWord({ months: pjMonths(b.end, l.maturity) })}).`) : ''));
     }
     if (!parts.length) parts.push(L('Bu evin açık kredisi yok.', 'This home has no open loan.'));
     head(

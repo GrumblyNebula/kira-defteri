@@ -24,6 +24,11 @@
   const API_HOSTS = ['api.pcloud.com', 'eapi.pcloud.com'];
   const randomState = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  /** Cevap gelmeyen istek eşitlemeyi sonsuza dek bekletmesin. Yüklemede süre dosya boyuna göre uzar (en az 20 KB/sn varsayılır). */
+  const timeLimit = (bytes = 0) =>
+    typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(45000 + Math.round(bytes / 20)) : undefined;
+  const timedOut = e => e?.name === 'TimeoutError' || e?.name === 'AbortError';
+  const lateError = method => Object.assign(new Error(`pCloud zamanında cevap vermedi (${method})`), { late: true });
   class PCError extends Error {
     constructor(code, msg) {
       super(`pCloud ${code}: ${msg}`);
@@ -132,9 +137,12 @@
       form.append('access_token', c.token); // pCloud: alanlar dosyadan önce gelmeli
       if (body) for (const [k, v] of body) form.append(k, v);
 
-      let r;
+      let r,
+        size = 0;
+      if (body) for (const v of body.values()) size += v.size || 0;
       try {
         r = await fetch(u.href, {
+          signal: timeLimit(size),
           method: 'POST',
           body: form,
           redirect: 'error',
@@ -142,12 +150,14 @@
           cache: 'no-store',
         });
       } catch (e) {
+        if (timedOut(e)) throw lateError(method);
         throw new Error(`pCloud'a ulaşılamadı (${method}): ${e.message}`);
       }
       let j;
       try {
         j = await r.json();
-      } catch {
+      } catch (e) {
+        if (timedOut(e)) throw lateError(method);
         throw new Error(`pCloud beklenmeyen yanıt verdi (${method}, HTTP ${r.status})`);
       }
       if (j.result !== 0) {
@@ -292,6 +302,7 @@
         if (!b) throw new Error('köprü adresi girilmedi');
         const c = PC.conf;
         const r = await fetch(`${b}/read?host=${encodeURIComponent(c.host)}&fileid=${fileid}`, {
+          signal: timeLimit(),
           redirect: 'error',
           headers: { Authorization: 'Bearer ' + c.token },
           referrerPolicy: 'no-referrer',
@@ -307,7 +318,7 @@
       },
       async getfilelink(fileid) {
         const j = await PC.call('getfilelink', { fileid });
-        const r = await fetch(`https://${j.hosts[0]}${j.path}`, { referrerPolicy: 'no-referrer' });
+        const r = await fetch(`https://${j.hosts[0]}${j.path}`, { referrerPolicy: 'no-referrer', signal: timeLimit() });
         if (!r.ok) throw new Error('indirme ' + r.status);
         return r.text();
       },
@@ -320,6 +331,7 @@
         u.searchParams.set('fileid', fileid);
         return PC._textOrErr(
           await fetch(u.href, {
+            signal: timeLimit(),
             redirect: 'error',
             referrerPolicy: 'no-referrer',
             headers: { Authorization: 'Bearer ' + c.token },

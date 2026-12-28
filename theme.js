@@ -16,10 +16,10 @@ const Appearance = (() => {
     document.documentElement.dataset.surface = glass ? 'glass' : 'solid';
     document.querySelector('meta[name="theme-color"]').content = glass
       ? theme === 'dark'
-        ? '#151b25'
-        : '#f4f5f7'
+        ? '#182932'
+        : '#f7faf9'
       : theme === 'dark'
-        ? '#18202a'
+        ? '#1a2932'
         : '#ffffff';
   }
 

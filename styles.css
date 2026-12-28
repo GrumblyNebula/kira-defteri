@@ -1816,7 +1816,7 @@ h3,
 }
 @media (prefers-reduced-transparency: reduce) {
   [data-surface] :is(.card, .topbar, .tabbar, .sheet) {
-    background: var(--card) !important;
+    background: var(--card);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -4958,3 +4958,11 @@ body.help-open {
 .k-line.est {
   border-top-style: dashed;
 }
+
+/* Değişken kredi: sözleşme bitişi, bu gidişle bitiş, fark (0.47.0) */
+.loan-ends { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin: 10px 0; }
+.loan-ends > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 9px 8px; border-radius: 12px; background: var(--bg); }
+.loan-ends strong { font-size: 14px; }
+.loan-ends small { color: var(--muted); }
+.loan-ends .btn { align-self: flex-start; }
+#depInstRows em { font-style: normal; font-weight: 500; }

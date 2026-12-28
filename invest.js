@@ -275,13 +275,13 @@ const invRateMap = new Map();
 function loanAssumed(p) {
   const today = todayISO(p),
     out = [];
-  for (const l of D.loans.filter(x => x.propertyId === p.id)) {
+  for (const l of D.loans.filter(x => x.propertyId === p.id && !x.closed)) {
     const z = plans.get(l.id);
     if (!z || z.error || !z.rows) continue;
     for (const r of z.rows) {
       const d = r.scheduled || r.date;
       if (!d || d > today) continue;
-      if (r.actual || !(r.amount > 0)) continue;
+      if (r.actual || !(r.amount > 0) || legacyPayments(p, l, r).length) continue;
       const fx = invRateMap.get(d);
       out.push({ id: `plan-${l.id}-${r.i}`, type: 'out', propertyId: p.id, currency: p.currency, date: d, amount: r.amount, interest: r.interest, loanId: l.id, category: 'Kredi', assumed: true, ...(fx ? { fx } : {}) });
     }
@@ -296,7 +296,7 @@ function invCalc(p, unit, opts, R) {
     items = {},
     add = (g, label, v) => {
       br[g] += v;
-      items[g] = items[g] || {};
+      items[g] = items[g] || Object.create(null);
       items[g][label] = (items[g][label] || 0) + v;
     },
     years = {},
@@ -354,12 +354,13 @@ function invCalc(p, unit, opts, R) {
     value = latest ? invToday(latest.amount, p.currency, unit, R) : null,
     outTotal = out + (debt || 0),
     gotTotal = got + (opts.value && value ? value : 0),
-    ratio = outTotal > 0 ? gotTotal / outTotal : null,
+    partial = !!(missing || (debtLocal && debt == null) || (opts.value && latest && value == null)),
+    ratio = !partial && outTotal > 0 ? gotTotal / outTotal : null,
     net12 = (last12in - last12opex) / 12;
   // Başa baş tahmini: son 12 ayın aylık net geliri (kira − işletme gideri) sürerse
   let payback = null;
   if (ratio != null && ratio >= 1) payback = 'done';
-  else if (net12 > 0 && outTotal > 0) {
+  else if (!partial && net12 > 0 && outTotal > 0) {
     const m = Math.ceil((outTotal - gotTotal) / net12);
     if (m < 12 * 60) payback = addMonthsISO(today, m);
   }
@@ -373,58 +374,36 @@ function invCalc(p, unit, opts, R) {
     ci += months.get(k).in;
     series.push([k, co, ci]);
   }
-  return { unit, out, got, debt, debtLocal, value, latest, outTotal, gotTotal, ratio, ret: gotTotal - outTotal, br, items, years, series, missing, payback, net12, loans, count: txs.length, assumed: assumed.length };
+  return { unit, partial, out, got, debt, debtLocal, value, latest, outTotal, gotTotal, ratio, ret: gotTotal - outTotal, br, items, years, series, missing, payback, net12, loans, count: txs.length, assumed: assumed.length };
 }
 
 /* ---------- Grafikler (SVG, dış kütüphane yok) ---------- */
-const INV_C = { out: '#f47230', in: '#257de0', ok: '#00b894', gray: 'var(--line, #e7e7e7)', value: '#6a4ce2', debt: '#9a9a9a' };
+const INV_C = { out: 'var(--cost)', in: 'var(--flow)', ok: 'var(--in)', gray: 'var(--line)', value: '#8578ce', debt: '#8699aa' };
 function ringSVG(ratio, size = 104) {
   const r = size / 2 - 8,
     c = 2 * Math.PI * r,
     pct = ratio == null ? 0 : Math.max(0, ratio),
     shown = Math.min(1, pct),
+    text = ratio == null ? '—' : size <= 80 && pct >= 10 ? '999%+' : pct >= 100 ? '9999%+' : yrPct(pct,0),
     col = pct >= 1 ? INV_C.ok : pct >= 0.5 ? INV_C.in : INV_C.out;
-  return `<svg class="inv-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${L('Amortisman', 'Payback')} ${ratio == null ? '—' : '%' + Math.round(pct * 100)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${INV_C.gray}" stroke-width="10"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(shown * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 6}" text-anchor="middle" fill="currentColor" font-size="${size > 80 ? (pct >= 10 ? 16 : 20) : 11}" font-weight="600">${ratio == null ? '—' : size <= 80 && pct >= 10 ? '%999+' : pct >= 100 ? '%9999+' : '%' + Math.round(pct * 100)}</text></svg>`;
+  return `<svg class="inv-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${L('Amortisman', 'Payback')} ${ratio == null ? '—' : yrPct(pct,0)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${INV_C.gray}" stroke-width="10"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${shown ? col : 'none'}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(shown * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 6}" text-anchor="middle" fill="currentColor" font-size="${size > 80 ? (pct >= 10 ? 16 : 20) : 11}" font-weight="600">${text}</text></svg>`;
 }
-/** Birikimli çizgi: harcanan ve gelen; bugün noktasında kalan borç eklenmiş seviye ve başa baş tahmini */
+// The cumulative chart is a cash ledger. The valuation, debt and forecast are separate
+// snapshots, never attached to the last historic transaction.
 function cumulativeSVG(z) {
-  const s = z.series;
-  if (s.length < 2) return `<p class="small muted">${L('Grafik için en az iki ayın kaydı gerekli.', 'At least two months of entries are needed.')}</p>`;
-  const W = 340,
-    H = 160,
-    pl = 8,
-    pr = 8,
-    pt = 12,
-    pb = 22,
-    first = s[0][0],
-    endKey = z.payback && z.payback !== 'done' ? z.payback.slice(0, 7) : s.at(-1)[0],
-    mIdx = k => (+k.slice(0, 4) - +first.slice(0, 4)) * 12 + (+k.slice(5, 7) - +first.slice(5, 7)),
-    n = Math.max(1, mIdx(endKey)),
-    top = Math.max(z.outTotal, z.gotTotal, ...s.map(x => Math.max(x[1], x[2]))) * 1.05 || 1,
-    X = k => pl + ((W - pl - pr) * mIdx(k)) / n,
-    Y = v => pt + (H - pt - pb) * (1 - v / top),
-    line = (i, col, dash = '') =>
-      `<polyline points="${s.map(x => X(x[0]).toFixed(1) + ',' + Y(x[i]).toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${dash}/>`;
-  const lastK = s.at(-1)[0],
-    yStart = first.slice(0, 4),
-    yEnd = endKey.slice(0, 4);
-  let extra = '';
-  if (z.debt > 0)
-    extra += `<line x1="${X(lastK)}" y1="${Y(s.at(-1)[1])}" x2="${X(lastK)}" y2="${Y(z.outTotal)}" stroke="${INV_C.out}" stroke-width="2" stroke-dasharray="2 3"/><circle cx="${X(lastK)}" cy="${Y(z.outTotal)}" r="4" fill="${INV_C.out}"><title>${L('Kalan borç dahil', 'Incl. remaining debt')}: ${fmtUnit(z.outTotal, z.unit)}</title></circle>`;
-  if (z.payback && z.payback !== 'done')
-    extra += `<line x1="${X(lastK)}" y1="${Y(z.gotTotal)}" x2="${X(endKey)}" y2="${Y(z.outTotal)}" stroke="${INV_C.in}" stroke-width="2" stroke-dasharray="2 3"/><line x1="${X(lastK)}" y1="${Y(z.outTotal)}" x2="${X(endKey)}" y2="${Y(z.outTotal)}" stroke="${INV_C.out}" stroke-width="1.5" stroke-dasharray="2 3"/><circle cx="${X(endKey)}" cy="${Y(z.outTotal)}" r="4.5" fill="${INV_C.ok}"><title>${L('Tahmini başa baş', 'Estimated break-even')}: ${esc(endKey)}</title></circle>`;
-  if (z.value && invPrefs().value)
-    extra += `<circle cx="${X(lastK)}" cy="${Y(z.gotTotal)}" r="4" fill="${INV_C.value}"><title>${L('Bugünkü değer dahil', 'Incl. current value')}: ${fmtUnit(z.gotTotal, z.unit)}</title></circle>`;
-  return `<svg class="inv-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${L('Birikimli harcanan ve gelen', 'Cumulative spent and received')}">
-    <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="currentColor" opacity=".25"/>
-    ${line(1, INV_C.out)}${line(2, INV_C.in)}${extra}
-    <text x="${pl}" y="${H - 6}" font-size="11" fill="currentColor" opacity=".7">${yStart}</text><text x="${W - pr}" y="${H - 6}" font-size="11" fill="currentColor" opacity=".7" text-anchor="end">${yEnd}${z.payback && z.payback !== 'done' ? ' ?' : ''}</text></svg>
-    <div class="inv-legend"><span><i style="background:${INV_C.out}"></i>${L('Harcanan', 'Spent')}</span><span><i style="background:${INV_C.in}"></i>${L('Gelen', 'Received')}</span>${z.value && invPrefs().value ? `<span><i style="background:${INV_C.value}"></i>${L('Bugünkü değer dahil', 'Incl. current value')}</span>` : ''}${z.payback && z.payback !== 'done' ? `<span><i style="background:${INV_C.ok}"></i>${L('Tahmini başa baş', 'Est. break-even')}</span>` : ''}</div>`;
+  if (!z.series.length) return `<p class="small muted">${L('Henüz hareket yok.', 'No entries yet.')}</p>`;
+  const rows = z.series.map(([k,out,inc])=>({
+    time: mIdx(k), label: Insights.month(k), short:k.slice(5)+'/'+k.slice(0,4), values:[inc,out]
+  }));
+  const notes = [L('Hareket olan aylar gösterilir. Alış ve taksitler dahil, güncel değer ve kalan borç hariç.', 'Months with entries only. Includes purchase and instalments, excludes current value and outstanding debt.')];
+  if (z.payback && z.payback !== 'done') notes.push(L('Tahmini başa baş ayı ', 'Estimated break-even month ')+Insights.month(z.payback.slice(0,7))+'.');
+  return Insights.plot({title:L('Birikimli','Cumulative'),topic:'flows',rows,unit:z.unit,
+    labels:[L('Gelen','Received'),L('Harcanan','Spent')],foot:notes.join(' ')});
 }
 /** Para nereye gitti: gruplu yatay çubuk + kalem kalem liste */
 function breakdownHTML(z) {
   const parts = [
-    ['payment', L('Peşinat / alış ödemesi', 'Deposit / purchase payment'), '#257de0'],
+    ['payment', L('Peşinat / alış ödemesi', 'Deposit / purchase payment'), '#287988'],
     ['acq_gov', L('Alış · devlet (vergi ve harç)', 'Purchase · government'), '#6a4ce2'],
     ['acq_agent', L('Alış · aracılar', 'Purchase · intermediaries'), '#9887ef'],
     ['acq_loan', L('Alış · kredi masrafları', 'Purchase · loan costs'), '#b3a6f2'],
@@ -438,6 +417,7 @@ function breakdownHTML(z) {
     .map(([k, l, c]) => ({ k, l, c, v: z.br[k] || 0 }))
     .concat([{ k: 'debt', l: L('Kalan borç (bugün)', 'Remaining debt (today)'), c: INV_C.debt, v: z.debt || 0 }])
     .filter(x => x.v > 0.004);
+  parts.sort((a,b) => b.v - a.v);
   const tot = parts.reduce((s, x) => s + x.v, 0);
   if (!tot) return '';
   const detail = x => {
@@ -457,32 +437,20 @@ function breakdownHTML(z) {
 }
 /** Yıllık gelir ve gider sütunları */
 function yearlySVG(z) {
-  const ys = Object.keys(z.years).sort();
-  if (!ys.length) return '';
-  const W = 340,
-    H = 130,
-    pb = 18,
-    max = Math.max(...ys.map(y => Math.max(z.years[y].in, z.years[y].out))) || 1,
-    step = (W - 10) / ys.length,
-    bw = Math.max(3, Math.min(14, step / 2 - 2));
-  return `<svg class="inv-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${L('Yıllık gelir ve gider', 'Yearly income and expenses')}">
-    <line x1="4" y1="${H - pb}" x2="${W - 4}" y2="${H - pb}" stroke="currentColor" opacity=".25"/>
-    ${ys
-      .map((y, i) => {
-        const x = 6 + i * step + step / 2,
-          hi = ((H - pb - 8) * z.years[y].in) / max,
-          ho = ((H - pb - 8) * z.years[y].out) / max;
-        return `<g><rect x="${(x - bw - 1).toFixed(1)}" y="${(H - pb - hi).toFixed(1)}" width="${bw}" height="${hi.toFixed(1)}" rx="2" fill="${INV_C.in}"><title>${y} ${L('gelir', 'income')}: ${esc(fmtUnit(z.years[y].in, z.unit))}</title></rect><rect x="${(x + 1).toFixed(1)}" y="${(H - pb - ho).toFixed(1)}" width="${bw}" height="${ho.toFixed(1)}" rx="2" fill="${INV_C.out}"><title>${y} ${L('gider', 'spent')}: ${esc(fmtUnit(z.years[y].out, z.unit))}</title></rect>${ys.length <= 14 || i % 2 === 0 ? `<text x="${x}" y="${H - 5}" font-size="10" text-anchor="middle" fill="currentColor" opacity=".7">${y.slice(2)}</text>` : ''}</g>`;
-      })
-      .join('')}</svg>
-    <div class="inv-legend"><span><i style="background:${INV_C.in}"></i>${L('Gelir', 'Income')}</span><span><i style="background:${INV_C.out}"></i>${L('Harcanan (alış ve taksitler dahil)', 'Spent (incl. purchase & loan)')}</span></div>`;
+  const rows=Object.keys(z.years).sort().map(y=>({label:y,values:[z.years[y].in,z.years[y].out]}));
+  if (!rows.length) return '';
+  return Insights.plot({title:L('Yıllık gelir ve harcama','Yearly income and spending'),topic:'flows',bars:true,
+    rows,unit:z.unit,labels:[L('Gelir','Income'),L('Harcanan','Spent')],
+    foot:L('Hareket olan yıllar gösterilir. Alış ve taksitler harcamalara dahildir.', 'Years with entries only. Spending includes purchases and instalments.')+
+      (z.assumed ? L(' Onaysız taksitler plana göre dahil edildi.',' Unconfirmed instalments are included as scheduled.'):'')+
+      (z.missing ? L(' Eksik veriler nedeniyle toplamlar kısmidir.',' Missing data makes totals partial.'):'')});
 }
 /** Dört birimde dönüş oranı */
 function unitsHTML(zs) {
   const max = Math.max(1, ...zs.map(z => z.ratio || 0));
   return `<div class="inv-units">${zs
     .map(
-      z => `<div class="inv-unit"><span class="u">${z.unit === 'XAU' ? L('Altın', 'Gold') : z.unit}</span><div class="bar"><span style="width:${(100 * Math.min(max, Math.max(0, z.ratio || 0))) / max}%;background:${(z.ratio || 0) >= 1 ? INV_C.ok : INV_C.in}"></span>${max > 1 ? `<i style="left:${100 / max}%"></i>` : ''}</div><b>${z.ratio == null ? '—' : '%' + Math.round(z.ratio * 100)}</b></div>`,
+      z => `<div class="inv-unit"><span class="u">${z.unit === 'XAU' ? L('Altın', 'Gold') : z.unit}</span><div class="bar"><span style="width:${(100 * Math.min(max, Math.max(0, z.ratio || 0))) / max}%;background:${(z.ratio || 0) >= 1 ? INV_C.ok : INV_C.in}"></span>${max > 1 ? `<i style="left:${100 / max}%"></i>` : ''}</div><b>${z.ratio == null ? '—' : yrPct(z.ratio,0)}</b></div>`,
     )
     .join('')}</div>`;
 }
@@ -525,6 +493,8 @@ function invDataNotes(zs, o) {
   const notes = [],
     miss = zs.reduce((s, z) => s + z.missing, 0);
   const assumed = zs.reduce((s, z) => s + (z.assumed || 0), 0);
+  if (zs.some(z => z.debtLocal && z.debt == null || o.value && z.latest && z.value == null))
+    notes.push(L('Güncel kur veya altın fiyatı eksik. Çevrilemeyen borç ya da mülk değeri toplamlara dahil değil.', 'Current rates or gold prices unavailable. Unconverted debt or valuation is excluded from totals.'));
   if (assumed)
     notes.push(
       L(
@@ -544,10 +514,11 @@ function invDataNotes(zs, o) {
   if (ExtraData.gold?.error && o.unit === 'XAU') notes.push(ExtraData.gold.error);
   return notes.length ? `<p class="small muted inv-notes">${notes.map(esc).join('<br>')}</p>` : '';
 }
+const invPartial = () => `<p class="cash-warning">${L('Kur, altın veya enflasyon verisi eksik. Tutarlar kısmi. Eksik hesaplar için geri dönüş oranı ve başa baş tarihi gösterilmez.', 'Missing rates, gold prices or inflation data. Amounts are partial. Payback ratios and dates are withheld for incomplete calculations.')}</p>`;
 let invRates = null;
 async function invPrepare() {
   await ExtraData.load();
-  if (!invRates || invRates.at !== todayISO()) invRates = { at: todayISO(), r: await FX.ratesOn(todayISO()) };
+  if (!invRates?.r || invRates.at !== todayISO()) invRates = { at: todayISO(), r: await FX.ratesOn(todayISO()) };
   // Onaylanmamış taksitlerin günlerinin kurları (önbellekte yoksa indirilir; aynı anda en fazla 6 istek)
   const need = [...new Set(D.props.flatMap(p => loanAssumed(p).map(t => t.date)))].filter(d => !invRateMap.has(d));
   for (let i = 0; i < need.length; i += 6)
@@ -565,22 +536,24 @@ function viewYatirim() {
   const v = $('#view');
   v.innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2>${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
   bindInvControls();
+  const body = $('#invBody');
   invPrepare().then(R => {
-    if (S.view !== 'yatirim') return;
+    if (S.view !== 'yatirim' || !body.isConnected) return;
     const o = invPrefs(),
-      rows = D.props.map(p => ({ p, z: invCalc(p, o.unit, o, R) })).filter(x => x.z.count || x.z.debt),
+      rows = D.props.map(p => ({ p, z: invCalc(p, o.unit, o, R) })).filter(x => x.z.count || x.z.debtLocal),
       sorted = [...rows].sort((a, b) => (b.z.ratio ?? -1) - (a.z.ratio ?? -1)),
       T = k => rows.reduce((s, x) => s + (x.z[k] || 0), 0),
       tOut = T('outTotal'),
       tGot = T('gotTotal'),
+      partial = rows.some(x=>x.z.partial),
       // Çubuk ölçeği en fazla %200: çok yüksek bir ev diğerlerini ezmesin
       max = Math.min(2, Math.max(1, ...rows.map(x => x.z.ratio || 0)));
     $('#invBody').innerHTML = rows.length
-      ? `<div class="card inv-total"><div class="spread"><span>${L('Elimizden çıkan', 'Spent')}</span><b>${fmtUnit(tOut, o.unit)}</b></div><div class="spread"><span>${L('Elimize geçen', 'Received')}${o.value ? ' ' + L('(değer dahil)', '(incl. value)') : ''}</span><b>${fmtUnit(tGot, o.unit)}</b></div><div class="spread"><span>${L('Dönüş', 'Return')}</span><b class="${tGot - tOut >= 0 ? 'pos' : 'neg'}">${fmtUnit(tGot - tOut, o.unit)} · %${tOut ? Math.round((100 * tGot) / tOut) : 0}</b></div></div>
+      ? `${partial ? invPartial() : ''}<div class="card inv-total"><div class="spread"><span>${L('Elimizden çıkan', 'Spent')}</span><b>${fmtUnit(tOut, o.unit)}</b></div><div class="spread"><span>${L('Elimize geçen', 'Received')}${o.value ? ' ' + L('(değer dahil)', '(incl. value)') : ''}</span><b>${fmtUnit(tGot, o.unit)}</b></div><div class="spread"><span>${L('Dönüş', 'Return')}</span><b class="${partial ? '' : tGot - tOut >= 0 ? 'pos' : 'neg'}">${partial ? '—' : fmtUnit(tGot - tOut, o.unit) + (tOut ? ' · '+yrPct(tGot/tOut,0) : '')}</b></div></div>
       <div class="section-title">${L('Evlerin amortismanı', 'Payback by property')}</div>
       <div class="card inv-compare">${sorted
         .map(
-          ({ p, z }) => `<button class="inv-row" data-amort="${esc(p.id)}">${ringSVG(z.ratio, 54)}<span class="n"><span class="nm">${esc(p.name)} ${countryBadge(p.country)}</span><span class="small muted">${L('Gelen', 'In')} ${fmtUnit(z.gotTotal, o.unit)} · ${L('çıkan', 'out')} ${fmtUnit(z.outTotal, o.unit)}</span><span class="bar"><span style="width:${(100 * Math.min(max, Math.max(0, z.ratio || 0))) / max}%;background:${(z.ratio || 0) >= 1 ? INV_C.ok : INV_C.in}"></span>${max > 1 ? `<i style="left:${100 / max}%"></i>` : ''}</span></span><span class="muted">›</span></button>`,
+          ({ p, z }) => `<button class="inv-row" data-amort="${esc(p.id)}">${ringSVG(z.ratio, 54)}<span class="n"><span class="nm">${esc(p.name)} ${countryBadge(p.country)}</span><span class="small muted">${z.partial ? L('Eksik veri · ','Partial · ') : ''}${L('Gelen', 'In')} ${fmtUnit(z.gotTotal, o.unit)} · ${L('çıkan', 'out')} ${fmtUnit(z.outTotal, o.unit)}</span><span class="bar"><span style="width:${(100 * Math.min(max, Math.max(0, z.ratio || 0))) / max}%;background:${(z.ratio || 0) >= 1 ? INV_C.ok : INV_C.in}"></span>${max > 1 ? `<i style="left:${100 / max}%"></i>` : ''}</span></span><span class="muted">›</span></button>`,
         )
         .join('')}</div>${invDataNotes(
         rows.map(x => x.z),
@@ -615,15 +588,17 @@ function viewAmort() {
   $('#amBack').onclick = () => (history.state?.app && history.state.depth > 1 ? history.back() : ((S.view = 'yatirim'), (S.propOpen = null), render()));
   if (land) $('#amMode').remove();
   if (!years) bindInvControls();
+  const body = $('#invBody');
   invPrepare().then(async R => {
+    if (!body.isConnected) return;
     await Market.prepareFX(p);
-    if (S.view !== 'amort' || !$('#invBody') || propById(S.propOpen || S.propId)?.id !== p.id) return;
+    if (S.view !== 'amort' || !body.isConnected || propById(S.propOpen || S.propId)?.id !== p.id) return;
     if (years) return yearsView(p, $('#invBody'), invCalc(p, yrUnit(), { ...invPrefs(), infl: false, value: false }, R));
     const o = invPrefs(),
-      z = (x => (useOf(p) === 'land' ? x : { ...x, payback: pjAmPayback(p, x, o, R) }))(invCalc(p, o.unit, o, R)),
+      z = (x => (x.partial || useOf(p) === 'land' ? x : { ...x, payback: pjAmPayback(p, x, o, R) }))(invCalc(p, o.unit, o, R)),
       all = INV_UNITS.map(u => (u === o.unit ? z : invCalc(p, u, { ...o, infl: u === 'XAU' ? false : o.infl }, R))),
       gap = z.gotTotal - z.outTotal,
-      pb =
+      pb = z.partial ? '' :
         z.payback === 'done'
           ? L('Başa baş geçildi', 'Break-even reached')
           : z.payback
@@ -631,7 +606,7 @@ function viewAmort() {
             : z.net12 <= 0 && z.outTotal
               ? L('Net gelir yok; tahmin yapılamıyor', 'No net income; cannot estimate')
               : '';
-    if (useOf(p) !== 'land') pjAmCard(p, $('#pjBox'), z, o, R);
+    if (!z.partial && useOf(p) !== 'land') pjAmCard(p, $('#pjBox'), z, o, R);
     if (z.count && z.missing === z.count) {
       const why =
         o.infl && ExtraData.cpiFactor(CUR_COUNTRY[o.unit], todayISO(p)) == null
@@ -641,18 +616,20 @@ function viewAmort() {
             : L('Kayıtların kuru henüz alınamadı, hesaplanamadı.', 'Exchange rates are missing; cannot be calculated.');
       $('#invBody').innerHTML = `<div class="card empty">${why}<br><button class="btn small" id="invRetry" style="margin-top:10px">${L('Tekrar dene', 'Try again')}</button></div>`;
       $('#invRetry').onclick = async () => {
+        if (invRates) invRates.at = null;
         await ExtraData.refresh(true);
         await fillMissingRates().catch(console.warn);
+        await FX.backfill().catch(console.warn);
         render();
       };
       return;
     }
-    $('#invBody').innerHTML = `<div class="card inv-hero">${ringSVG(z.ratio)}<div class="inv-nums">
+    $('#invBody').innerHTML = `${z.partial ? invPartial() : ''}<div class="card inv-hero">${ringSVG(z.ratio)}<div class="inv-nums">
       <div class="spread"><span>${L('Elimizden çıkan', 'Spent')}</span><b>${fmtUnit(z.outTotal, o.unit)}</b></div>
       ${z.debt ? `<div class="spread small muted"><span>${L('…kalan borç dahil (bugün)', '…incl. remaining debt (today)')}</span><span>${fmtUnit(z.debt, o.unit)}</span></div>` : ''}
       <div class="spread"><span>${L('Elimize geçen', 'Received')}</span><b>${fmtUnit(z.got, o.unit)}</b></div>
-      ${o.value ? `<div class="spread small muted"><span>${L('+ bugünkü değer', '+ current value')}</span><span>${z.value != null ? fmtUnit(z.value, o.unit) : L('değer girilmedi', 'no valuation')}</span></div>` : ''}
-      <div class="spread"><span>${gap >= 0 ? L('Kâr', 'Gain') : L('Açık', 'Gap')}</span><b class="${gap >= 0 ? 'pos' : 'neg'}">${fmtUnit(gap, o.unit)}</b></div>
+      ${o.value ? `<div class="spread small muted"><span>${L('+ bugünkü değer', '+ current value')}</span><span>${z.value != null ? fmtUnit(z.value, o.unit) : z.latest ? L('kur eksik','rate missing') : L('değer girilmedi', 'no valuation')}</span></div>` : ''}
+      ${z.partial ? '' : `<div class="spread"><span>${gap >= 0 ? L('Kâr', 'Gain') : L('Açık', 'Gap')}</span><b class="${gap >= 0 ? 'pos' : 'neg'}">${fmtUnit(gap, o.unit)}</b></div>`}
       ${pb ? `<div class="small muted">${pb}</div>` : ''}</div></div>
       <div class="section-title">${L('Dört birimde dönüş', 'Return in four units')}</div><div class="card">${unitsHTML(all)}<p class="small muted">${L('Çizgi %100: başa baş. Her birim kendi gününün kuruyla hesaplanır.', 'Line = 100% (break-even). Each unit uses that day’s rate.')}</p></div>
       <div class="section-title">${L('Para nereye gitti', 'Where the money went')}</div><div class="card">${breakdownHTML(z) || `<p class="small muted">${L('Gider kaydı yok.', 'No spending recorded.')}</p>`}</div>

@@ -505,7 +505,7 @@ function leaseFormView() {
     <label class="checks"><label><input type="checkbox" id="ml_prepaid" ${(old || src)?.prepaid === false ? '' : 'checked'}> ${L('Kira peşin yatıyor', 'Rent is paid in advance')}</label></label>
     <p class="small muted" id="prepaidEx"></p>
     <p class="small" id="depCarry" hidden></p>
-    ${DEPS.map(g => (g.many ? `<p class="small muted">${mt(g.label)}: ${L('birden fazla hareket var, Depozito ekranından düzenlenir.', 'several movements; edit on the Deposit screen.')}</p>` : `<div class="fields2">${field(g.k, g.label.split('|').map(x => `${x} (${CURS[p.currency].label})`).join('|'), g.row ? String(g.row.amount).replace('.', I18N.lang === 'en' ? '.' : ',') : '') + field(g.d, 'Alındığı tarih|Received on', g.row?.date || '', 'date')}</div>`)).join('')}
+    ${DEPS.map(g => (g.many ? `<p class="small muted">${mt(g.label)}: ${L('birden fazla hareket var, Depozito ekranından düzenlenir.', 'several movements; edit on the Deposit screen.')}</p>` : `<div class="fields2">${field(g.k, g.label.split('|').map(x => `${x} (${CURS[p.currency].label})`).join('|'), g.row ? String(g.row.amount).replace('.', I18N.lang === 'en' ? '.' : ',') : '') + field(g.d, 'Alındığı tarih|Received on', g.row?.date || '', 'date')}</div>${g.type === 'security' && !g.row ? `<div id="depInst" hidden>${field('depCount', 'Depozito kaç taksit? (ayda bir, boşsa tek seferde)|Deposit instalments (monthly, blank = one payment)', '', 'int')}<div id="depInstRows"></div></div>` : ''}`)).join('')}
     <p class="small muted">${L('Boş bırakırsan kayıt açılmaz. Security gelir sayılmaz; son ay kirası alındığı gün gelire yazılır.', 'Leave blank for no record. Security is not income; last month’s rent is income on the day received.')}</p>
     <div class="fields2">${field('signedDate', 'İmza tarihi · isteğe bağlı|Signed on · optional', signAt ? zoneDate(signTZ, signAt) : '', 'date')}<label class="fld"><span>${L('İmza saati', 'Time')}</span><input id="ml_signedTime" class="inp" type="time" value="${signAt && old.signedTimeKnown !== false ? zoneTime(signTZ, signAt) : ''}"></label></div>
     <label class="fld"><span>${L('Kontrat dosyası · isteğe bağlı', 'Lease file · optional')}</span><input id="leaseDocs" class="inp" type="file" multiple accept="image/*,application/pdf,.heic"></label>
@@ -548,6 +548,52 @@ function leaseFormView() {
         : { ended: '', reason: '', endedBy: '', endNote: '', lastRent: undefined }),
       rents: [{ ...(old?.rents?.[0] || {}), date: from, amount: rent }, ...(old?.rents || []).slice(1).filter(r => r.date > from)],
     };
+  };
+  // Depozito taksitleri: elle değiştirilen tarih ve tutar kalır, dokunulmayanlar kendiliğinden hesaplanır
+  const INST = [],
+    instCount = () => (ml('depCount') && num('dep') > 0 ? Math.max(1, Math.min(36, parseInt(mv('depCount'), 10) || 1)) : 1),
+    instTxt = a => String(a).replace('.', I18N.lang === 'en' ? '.' : ','),
+    instSum = () => Money.sum(INST, x => (Number.isFinite(x.amount) ? x.amount : 0));
+  const drawInst = () => {
+    const box = $('#depInst', root);
+    if (!box) return;
+    const n = instCount(),
+      rows = $('#depInstRows', box),
+      today = todayISO(p),
+      first = mv('depDate');
+    box.hidden = !(num('dep') > 0);
+    ml('depDate').closest('label').firstElementChild.textContent = n > 1 ? L('İlk taksit tarihi', 'First instalment on') : L('Alındığı tarih', 'Received on');
+    if (n < 2) return void ((INST.length = 0), (rows.innerHTML = ''));
+    if (INST.length !== n) {
+      INST.length = Math.min(INST.length, n);
+      while (INST.length < n) INST.push({ date: '', amount: 0 });
+      rows.innerHTML =
+        INST.map(
+          (_, i) =>
+            `<div class="fields2"><label class="fld"><span>${L(`${i + 1}. taksit`, `Instalment ${i + 1}`)}<em data-inst-state="${i}"></em></span><input class="inp" type="date" data-inst-date="${i}"></label><label class="fld"><span>${L('Tutar', 'Amount')} (${CURS[p.currency].label})</span><input class="inp" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" data-inst-amount="${i}"></label></div>`,
+        ).join('') + `<p class="small" id="depInstInfo"></p>`;
+    }
+    INST.forEach((x, i) => {
+      if (!x.ownDate) x.date = i ? (isoOK(first) ? addMonthsISO(first, i) : '') : first;
+    });
+    const free = INST.filter(x => !x.ownAmount),
+      left = Math.max(0, Money.cents(num('dep')) - Money.sum(INST.filter(x => x.ownAmount), x => x.amount || 0) * 100),
+      each = free.length ? Math.floor(Math.round(left) / free.length) : 0;
+    free.forEach((x, i) => (x.amount = (i === free.length - 1 ? Math.round(left) - each * (free.length - 1) : each) / 100));
+    INST.forEach((x, i) => {
+      const d = $(`[data-inst-date="${i}"]`, rows),
+        a = $(`[data-inst-amount="${i}"]`, rows);
+      if (d !== document.activeElement) d.value = x.date;
+      if (a !== document.activeElement) a.value = Number.isFinite(x.amount) ? instTxt(x.amount) : a.value;
+      $(`[data-inst-state="${i}"]`, rows).textContent = !isoOK(x.date) ? '' : ' · ' + (x.date > today ? L('bekleyen', 'pending') : L('alındı', 'received'));
+    });
+    const diff = Money.add(num('dep'), -instSum()),
+      info = $('#depInstInfo', rows);
+    info.className = 'small ' + (Math.abs(diff) > 0.004 ? 'late' : 'muted');
+    info.textContent =
+      Math.abs(diff) > 0.004
+        ? L(`Taksitlerin toplamı ${fmtMoney(instSum(), p.currency)}; depozito ${fmtMoney(num('dep'), p.currency)}. İkisi aynı olmalı.`, `Instalments add up to ${fmtMoney(instSum(), p.currency)}, but the deposit is ${fmtMoney(num('dep'), p.currency)}.`)
+        : L('Bekleyen taksit yatınca Kiracı bilgileri › Depozito’da "Alındı" de.', 'When a pending instalment arrives, tap “Received” under Tenant details › Deposit.');
   };
   const valid = c => isoOK(c.from) && (!c.to || (isoOK(c.to) && c.to >= c.from)) && (!ml('tEnd').checked || (isoOK(c.ended) && c.ended >= c.from));
   const drawEnd = c => {
@@ -640,6 +686,23 @@ function leaseFormView() {
     }
     // Depozito yoksa tarihi de boş; tutar yazılınca kontrat başlangıcı gelir
     for (const g of DEPS) if (!g.own && !g.row && ml(g.d)) ml(g.d).value = num(g.k) > 0 && isoOK(mv('from')) ? mv('from') : '';
+    const di = e.target.dataset.instDate,
+      ai = e.target.dataset.instAmount;
+    if (di !== undefined && INST[di]) {
+      INST[di].date = e.target.value;
+      INST[di].ownDate = true;
+      if (di === '0') {
+        // İlk taksitin tarihi üstteki kutuyla aynıdır
+        INST[0].ownDate = false;
+        ml('depDate').value = e.target.value;
+        DEPS.find(g => g.k === 'dep').own = true;
+      }
+    }
+    if (ai !== undefined && INST[ai]) {
+      INST[ai].ownAmount = !!e.target.value.trim();
+      INST[ai].amount = parseAmount(e.target.value);
+    }
+    drawInst();
     refresh();
   };
   root.addEventListener('input', changed);
@@ -677,6 +740,11 @@ function leaseFormView() {
     for (const g of deps) {
       if (mv(g.k).trim() && !(g.amount >= 0)) fail('Depozito tutarını kontrol et.', 'Check the deposit.');
       if (g.amount > 0 && !isoOK(g.date)) fail('Depozitonun alındığı tarihi seç.', 'Pick the date the deposit was received.');
+      if (g.k === 'dep' && g.amount > 0 && !g.row && instCount() > 1) {
+        if (INST.some(x => !isoOK(x.date) || !(x.amount > 0))) fail('Depozito taksitlerinin tarih ve tutarını kontrol et.', 'Check the dates and amounts of the deposit instalments.');
+        if (Math.abs(Money.add(g.amount, -instSum())) > 0.004) fail('Depozito taksitlerinin toplamı depozitoyla aynı olmalı.', 'Deposit instalments must add up to the deposit.');
+        g.inst = INST.map(x => ({ date: x.date, amount: Money.round(x.amount) }));
+      }
     }
     const files = [];
     for (const f of $('#leaseDocs', root).files || []) {
@@ -772,8 +840,9 @@ function leaseFormView() {
         if (t.id !== c.tenantId) return { ...t, deposits: rest };
         const rows = deps
           .filter(g => g.amount > 0)
+          .flatMap(g => (g.inst ? g.inst.map((x, i) => ({ ...g, ...x, note: `${i + 1}/${g.inst.length}` })) : [g]))
           .map(g => {
-            const { _l, planned, ...base } = g.row || { id: uid(), kind: 'received', type: g.type, note: '' };
+            const { _l, planned, ...base } = g.row || { id: uid(), kind: 'received', type: g.type, note: g.note || '' };
             return { ...base, date: g.date, amount: Money.round(g.amount), leaseId: c.id, ...((planned && g.date >= todayISO(p)) || g.date > todayISO(p) ? { planned: true } : {}) };
           });
         depositBalances([...rest, ...rows]);

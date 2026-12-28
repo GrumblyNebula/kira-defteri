@@ -2,7 +2,7 @@
    Hiçbiri kayıt değiştirmez; kaydırıcıların yeri yalnız uygulama açıkken hatırlanır. */
 'use strict';
 const PJ = { loan: new Map(), am: new Map(), pick: {} };
-const PJ_C = { base: '#9aa3ad', now: '#257de0', ok: '#00b894', value: '#6a4ce2', bad: '#f47230' };
+const PJ_C = { base: 'var(--muted)', now: 'var(--flow)', ok: 'var(--in)', value: '#9174d4', bad: 'var(--cost)' };
 const pjNum = (v, d = 2) => inTxt(Math.round(v * 10 ** d) / 10 ** d);
 /** Para kutusu: "3.500" ve "3,500" üç bin beş yüzdür (parseAmount bunları 3,5 okur), "3,500.50" da kabul */
 const pjAmt = t => {
@@ -110,7 +110,7 @@ function pjYears(from, months, X, H, pb) {
     const m = mIdx(y + '-01') - mIdx(from);
     if (m > months) break;
     if (y % every) continue;
-    g += `<line x1="${X(m)}" x2="${X(m)}" y1="8" y2="${H - pb}" stroke="currentColor" opacity=".08"/><text x="${Math.max(16, X(m))}" y="${H - 5}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".65">${y}</text>`;
+    g += `<line x1="${X(m)}" x2="${X(m)}" y1="8" y2="${H - pb}" stroke="currentColor" opacity=".08"/><text x="${Math.min(X(months)-4, Math.max(16, X(m)))}" y="${H - 5}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".65">${y}</text>`;
   }
   return g;
 }
@@ -205,7 +205,7 @@ function pjLoanSVG(p, b, s, z, W, H, xmax) {
     pt = 24,
     pb = 22,
     X = m => pl + ((W - pl - pr) * Math.min(m, xmax)) / xmax,
-    top = b.debt || 1,
+    top = Math.max(1,b.debt,...[...b.next,...(z.ok ? z.rows : [])].map(r => (b.annuity ? r.contract : r.balance) || 0)),
     Y = v => pt + (H - pt - pb) * (1 - v / top),
     pts = (rows, first) => {
       const step = Math.max(1, Math.floor(rows.length / 140)),
@@ -215,7 +215,7 @@ function pjLoanSVG(p, b, s, z, W, H, xmax) {
     },
     ex = X(z.ok ? pjMonths(b.from, z.end) + 0.5 : xmax);
   return `<svg class="pj-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${L('Borç eğrisi', 'Debt curve')}">${pjYears(b.from, xmax, X, H, pb)}
-    <line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="currentColor" opacity=".25"/><text x="${pl}" y="${pt - 10}" font-size="11" fill="currentColor" opacity=".7">${esc(pjShort(b.debt, p.currency))}</text>
+    <line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="currentColor" opacity=".25"/><text x="${pl}" y="${pt - 10}" font-size="11" fill="currentColor" opacity=".7">${esc(pjShort(top, p.currency))}</text>
     <polyline points="${pts(b.next, b.debt)}" fill="none" stroke="${PJ_C.base}" stroke-width="2" stroke-dasharray="5 4"/>
     ${z.ok ? `<polyline points="${pts(z.rows, Math.max(0, b.debt - s.extra))}" fill="none" stroke="${PJ_C.now}" stroke-width="3" stroke-linejoin="round"/><g class="pj-end"><circle cx="${ex}" cy="${Y(0)}" r="24" fill="transparent"/><circle cx="${ex}" cy="${Y(0)}" r="8" fill="${PJ_C.now}" stroke="var(--card)" stroke-width="3"/></g>` : ''}</svg>`;
 }

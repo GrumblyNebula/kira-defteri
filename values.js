@@ -277,7 +277,7 @@ function valuePlot(p, kind, z, u, box) {
   if (ok.length < 2) return void (box.innerHTML = `<p class="small muted">${u === 'XAU' ? L('Altın fiyatı ya da kur henüz gelmedi.', 'Gold prices or rates have not loaded yet.') : L('Kurlar henüz gelmedi.', 'Exchange rates have not loaded yet.')}</p>`);
   const W = 354,
     H = 206,
-    pl = 46,
+    pl = 57,
     pr = 10,
     pt = 12,
     pb = 24,
@@ -315,40 +315,67 @@ function valuePlot(p, kind, z, u, box) {
     end = ok.at(-1),
     ch = (end.y / ok[0].y - 1) * 100,
     hasEst = segs.some(s => s.est);
+  const markByDate = new Map(marks.map(m=>[m.d,m]));
+  const source = x => markByDate.get(x.d)?.t || (markByDate.has(x.d) ? L('Kayıt','Entry') :
+    x.est ? L('Ülke geneli tahmin','National estimate') : L('Endeks tahmini','Index estimate'));
   box.innerHTML = `<div class="val-read" aria-live="polite"><b></b><span class="small muted"></span></div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(L(`${fmtDate(ok[0].d)}: ${valueTxt(ok[0].y, u)}, ${fmtDate(end.d)}: ${valueTxt(end.y, u)}`, `${fmtDate(ok[0].d)}: ${valueTxt(ok[0].y, u)}, ${fmtDate(end.d)}: ${valueTxt(end.y, u)}`))}">
+    <svg viewBox="0 0 ${W} ${H}" width="100%" tabindex="0" role="slider" aria-valuemin="1" aria-valuemax="${ok.length}" aria-label="${esc(L(`${fmtDate(ok[0].d)}: ${valueTxt(ok[0].y, u)}, ${fmtDate(end.d)}: ${valueTxt(end.y, u)}`, `${fmtDate(ok[0].d)}: ${valueTxt(ok[0].y, u)}, ${fmtDate(end.d)}: ${valueTxt(end.y, u)}`))}">
     ${ticks.map(v => `<line class="vg" x1="${pl}" x2="${W - pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="vt" x="${pl - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${esc(short(v))}</text>`).join('')}
-    ${years.length ? '' : `<text class="vt" x="${pl}" y="${H - 6}">${monthLabel(pts[0].d.slice(0, 7))}</text><text class="vt" x="${W - pr}" y="${H - 6}" text-anchor="end">${monthLabel(pts.at(-1).d.slice(0, 7))}</text>`}
-    ${years
+    ${years.length > 1 ? '' : `<text class="vt" x="${pl}" y="${H - 6}">${monthLabel(pts[0].d.slice(0, 7))}</text><text class="vt" x="${W - pr}" y="${H - 6}" text-anchor="end">${monthLabel(pts.at(-1).d.slice(0, 7))}</text>`}
+    ${(years.length > 1 ? years : [])
       .map(y => `<text class="vt" x="${X(Date.UTC(y, 0, 1)).toFixed(1)}" y="${H - 6}" text-anchor="${X(Date.UTC(y, 0, 1)) > W - 30 ? 'end' : 'middle'}">${y}</text>`)
       .join('')}
     ${segs.map(s => `<polyline class="vl${s.est ? ' est' : ''}" points="${s.p.map(xy).join(' ')}"/>`).join('')}
     ${marks.map(m => `<circle class="vm${m.pin ? ' pin' : ''}" cx="${X(m.t0).toFixed(1)}" cy="${Y(m.y).toFixed(1)}" r="${m.pin ? 6 : 4.5}"/>`).join('')}
     <g class="vh" hidden><line x1="0" x2="0" y1="${pt}" y2="${H - pb}"/><circle r="5"/></g></svg>
     <p class="small muted val-key"><span><i class="k-dot"></i>${kind === 'home' ? L('girdiğin değer ya da alış', 'your value or the purchase') : L('girdiğin değer, ilan ya da sözleşme', 'your value, listing or lease')}</span>${useOf(p) === 'land' ? '' : `<span><i class="k-line"></i>${L('endeksle yürütülen tahmin', 'estimate carried by index')}</span>`}${hasEst ? `<span><i class="k-line est"></i>${L('ülke geneliyle kaba tahmin', 'rough, nationwide')}</span>` : ''}</p>`;
+  const details = document.createElement('details');
+  details.className = 'val-data';
+  details.innerHTML = `<summary>${L('Veri tablosu','Data table')} · ${esc(u)}</summary><div class="plot-scroll" tabindex="0"></div>`;
+  details.ontoggle = () => {
+    if (!details.open || $('table',details)) return;
+    $('.plot-scroll',details).innerHTML = `<table><thead><tr><th>${L('Tarih','Date')}</th><th>${L('Değer','Value')}</th><th>${L('Kaynak','Source')}</th></tr></thead><tbody>${[...pts].reverse().map(x=>`<tr><th scope="row">${fmtDate(x.d)}</th><td>${x.y==null?'—':valueTxt(x.y,u)}</td><td>${esc(source(x))}</td></tr>`).join('')}</tbody></table>`;
+  };
+  box.append(details);
+  let selected = ok.length - 1;
   const read = $('.val-read', box),
     svg = $('svg', box),
     cross = $('.vh', svg),
     per = kind === 'rent' ? ` / ${L('ay', 'month')}` : '',
     rest = () => {
       cross.setAttribute('hidden', '');
-      $('b', read).textContent = valueTxt(end.y, u) + per;
-      $('span', read).textContent = `${fmtDate(end.d)} · ${ok[0].d.slice(0, 4)}–${end.d.slice(0, 4)}: ${ch >= 0 ? '+' : '−'}%${Math.abs(ch).toLocaleString(I18N.locale(), { maximumFractionDigits: Math.abs(ch) >= 100 ? 0 : 1 })}`;
+      selected = ok.length-1;
+      $('b', read).textContent = (markByDate.has(end.d) ? '' : '≈ ') + valueTxt(end.y, u) + per;
+      svg.setAttribute('aria-valuenow',ok.length);
+      svg.setAttribute('aria-valuetext',fmtDate(end.d)+' '+source(end)+' '+$('b',read).textContent);
+      $('span', read).textContent = `${source(end)} · ${fmtDate(ok[0].d)} – ${fmtDate(end.d)} · ${ch >= 0 ? '+' : '−'}%${Math.abs(ch).toLocaleString(I18N.locale(), { maximumFractionDigits: Math.abs(ch) >= 100 ? 0 : 1 })}`;
     },
-    at = e => {
-      const r = svg.getBoundingClientRect(),
-        t = t0 + ((((e.clientX - r.left) / r.width) * W - pl) / (W - pl - pr)) * (t1 - t0),
-        m = marks.find(q => Math.abs(X(q.t0) - X(t)) < 5),
-        x = m ? { d: m.d, y: m.y, t: m.t0 } : ok.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    showPoint = i => {
+      selected = Math.max(0,Math.min(i,ok.length-1));
+      const x = ok[selected], m = markByDate.get(x.d);
       cross.removeAttribute('hidden');
       $('line', cross).setAttribute('x1', X(x.t));
       $('line', cross).setAttribute('x2', X(x.t));
       $('circle', cross).setAttribute('cx', X(x.t));
       $('circle', cross).setAttribute('cy', Y(x.y));
-      $('b', read).textContent = (m || !z.pts.find(q => q.d === x.d)?.est ? '' : '≈ ') + valueTxt(x.y, u) + per;
-      $('span', read).textContent = fmtDate(x.d) + (m?.t ? ' · ' + m.t : m ? '' : ' · ' + L('tahmin', 'estimate'));
+      $('b',read).textContent = (m ? '' : '≈ ') + valueTxt(x.y,u) + per;
+      $('span',read).textContent = fmtDate(x.d) + ' · ' + source(x);
+      svg.setAttribute('aria-valuenow',selected+1);
+      svg.setAttribute('aria-valuetext',$('span',read).textContent+' '+$('b',read).textContent);
+    },
+    at = e => {
+      const r = svg.getBoundingClientRect(), px = (e.clientX-r.left)*W/r.width;
+      const nearest = list => list.reduce((a,b)=>Math.abs(X(b.t)-px)<Math.abs(X(a.t)-px)?b:a);
+      const pins = ok.filter(x=>markByDate.has(x.d) && Math.abs(X(x.t)-px)<5);
+      showPoint(ok.indexOf(nearest(pins.length ? pins : ok)));
     };
   rest();
+  svg.onkeydown = e => {
+    const i = {ArrowRight:selected+1,ArrowUp:selected+1,ArrowLeft:selected-1,ArrowDown:selected-1,Home:0,End:ok.length-1}[e.key];
+    if (Number.isInteger(i)) { e.preventDefault(); showPoint(i); }
+    if (e.key==='Escape') rest();
+  };
   svg.onpointerdown = svg.onpointermove = at;
-  svg.onpointerleave = svg.onpointercancel = rest;
+  svg.onpointerleave = e => { if (e.pointerType === 'mouse' && document.activeElement !== svg) rest(); };
+  svg.onpointercancel = rest;
 }

@@ -193,8 +193,8 @@ function loanView() {
         return `<section class="card mlcard"><div class="mlhero"><div class="spread"><strong>${esc(l.name)}</strong><span>${l.closed ? mt('Arşiv|Archived') : loanModel(l) === 'annuity' ? mt('Sabit taksitli|Fixed instalment') + ' · ' + rateLabel(l, l.statedRate ?? l.rate) : mt('Değişken|Variable') + ' · ' + rateLabel(l, loanChanges(l).currentRate?.value ?? l.rate)}</span></div>
    <small>${mt(loanModel(l) === 'annuity' ? 'Kalan anapara|Remaining principal' : 'Güncel tahmini borç|Estimated current debt')}</small><h2>${money(loanDebt(l))}</h2>${fxSpan(loanDebt(l), p.currency, '', L('(bugünün kuruyla)', '(at today’s rate)'))}
    <progress value="${pct}" max="100"></progress><div class="spread">${a.length} / ${l.n} ${mt('onaylandı|confirmed')}<span>${pct}%</span></div></div>
-   ${loanChangeSummary(p, l)}${!l.closed && next ? ms('Sıradaki açık taksit|Next open payment', `${fmtDate(next.scheduled || next.date)} · ${money(next.amount)}`) : ''}
-   ${loanModel(l) === 'annuity' ? ms('Kalan taksit toplamı|Remaining instalments total', money(rows.filter(x => x.date > todayISO()).reduce((s, x) => s + x.amount, 0))) + ms('Ödenen / kalan taksit|Paid / remaining', rows.filter(x => x.date <= todayISO()).length + ' / ' + rows.filter(x => x.date > todayISO()).length) : ''}${ms('Kayıtlı faiz payı|Recorded interest portion', sum('interest')) + ms('Ödenen anapara|Principal paid', sum('principal')) + ms('Toplam ödeme|Payments', sum('amount')) + ms('Son vade|Last due', fmtDate(rows.at(-1)?.date || l.first)) + ms('Tahmini kalan borç · plan sonu|Projected residual', money(z.remaining)) + ms('Offset tasarrufu · tahmin|Estimated offset savings', money(z.saved))}
+   ${loanFinishHTML(p, l)}${loanChangeSummary(p, l)}${!l.closed && next ? ms('Sıradaki açık taksit|Next open payment', `${fmtDate(next.scheduled || next.date)} · ${money(next.amount)}`) : ''}
+   ${loanModel(l) === 'annuity' ? ms('Kalan taksit toplamı|Remaining instalments total', money(rows.filter(x => x.date > todayISO()).reduce((s, x) => s + x.amount, 0))) + ms('Ödenen / kalan taksit|Paid / remaining', rows.filter(x => x.date <= todayISO()).length + ' / ' + rows.filter(x => x.date > todayISO()).length) : ''}${ms('Kayıtlı faiz payı|Recorded interest portion', sum('interest')) + ms('Ödenen anapara|Principal paid', sum('principal')) + ms('Toplam ödeme|Payments', sum('amount')) + (loanModel(l) === 'annuity' ? ms('Son vade|Last due', fmtDate(rows.at(-1)?.date || l.first)) : '') + ms('Tahmini kalan borç · plan sonu|Projected residual', money(z.remaining)) + ms('Offset tasarrufu · tahmin|Estimated offset savings', money(z.saved))}
    ${ms('Bugüne kadar tahmini kesilen faiz|Estimated interest charged to date', money(z.snapshot?.interest || 0))}${l.method === 'daily' ? ms('Faiz kesintisi · doğrulanmış|Verified interest postings', money(z.postings.filter(x => x.verified && x.date <= todayISO()).reduce((n, x) => n + x.amount, 0))) : ''}${D.tx.some(t => t.loanId === l.id && t.pending && t.possibleDuplicate) ? '<p class="late small">' + mt('Mevcut giderle eşleşebilecek taksit var. Ödeme planında kontrol edin.|Possible duplicate expense; reconcile in schedule.') + '</p>' : ''}${loanAnalytics(l, p, z)}
    ${(r => { const n = r.candidates.length + r.dupes.length + r.orphans.length + r.strays.length; return n ? `<div class="alert small">${L(`${n} ödeme eşleştirme bekliyor · Taksitler ve tarihler'e bakın`, `${n} payments need matching · see Instalments and dates`)}</div>` : ''; })(loanReconcile(p, l))}
    <div class="row">${mb('plan' + l.id, 'Taksitler ve tarihler|Instalments and dates', 'primary') + mb('event' + l.id, loanModel(l) === 'variable' ? 'Faiz, offset ve hareketler|Rates, offset & events' : 'Ek ödeme ve kontrol|Extra & checks') + mb('edit' + l.id, 'Düzenle|Edit') + mb('sim' + l.id, 'Simülasyon|Simulate') + mb('bulk' + l.id, 'Geçmişi onayla|Confirm history')}</div></section>`;
@@ -211,6 +211,7 @@ function loanView() {
     if (ml('plan' + l.id)) mc('plan' + l.id, () => loanSchedule(p, l));
     mc('event' + l.id, () => loanEvents(p, l));
     mc('edit' + l.id, () => loanEdit(p, l));
+    if (ml('term' + l.id)) mc('term' + l.id, () => (loanEdit(p, l), ml('v_maturity')?.focus()));
     if (ml('sim' + l.id)) mc('sim' + l.id, () => loanSim(p, l));
     if (ml('bulk' + l.id)) mc('bulk' + l.id, () => loanBulk(p, l));
   }
@@ -239,6 +240,39 @@ function periodsFor(balance, annual, payment, freq) {
   if (!r) return Math.ceil(balance / payment);
   if (payment <= balance * r) return null;
   return Math.min(4000, Math.ceil(-Math.log(1 - (balance * r) / payment) / Math.log1p(r)));
+}
+/** Değişken kredide sözleşmenin bitiş tarihine kadar kaç taksit var */
+const loanTermCount = (first, maturity, freq) => {
+  const days = { weekly: 7, fortnight: 14 }[freq];
+  return days ? Math.floor(Math.round((Date.parse(maturity) - Date.parse(first)) / 864e5) / days) + 1 : monthsBetween(first, maturity) + (M.month(first, monthsBetween(first, maturity)) <= maturity ? 1 : 0);
+};
+/** Değişken kredinin iki bitişi: {contract, end, months (+ erken, − geç), left: sözleşme bitişinde kalan borç}. end '' ise bu ödemeyle bitmiyor */
+function loanFinish(p, l) {
+  if (loanModel(l) !== 'variable') return null;
+  let b = pjLoanInit(p, l, {});
+  // Plan, borç bitmeden taksit sayısı dolduğu için kesildiyse uzat (faiz sonradan artmış olabilir)
+  if (b.residual > 1) b = pjLoanInit(p, { ...l, n: { weekly: 3900, fortnight: 2600 }[l.freq] || 1200 }, {});
+  const paidOff = !(loanDebt(l) > 0.5),
+    end = paidOff || b.residual > 1 ? '' : b.end,
+    contract = l.maturity || '';
+  return {
+    contract,
+    end,
+    paidOff,
+    months: contract && end ? pjMonths(end, contract) : 0,
+    left: contract && !paidOff && (!end || end > contract) ? (b.next.filter(r => r.date <= contract).at(-1)?.balance ?? 0) : 0,
+  };
+}
+const loanFinishWord = f =>
+  f.months ? `${pjSpan(Math.abs(f.months))} ${f.months > 0 ? L('erken', 'early') : L('geç', 'late')}` : L('aynı ay', 'same month');
+function loanFinishHTML(p, l) {
+  let f = null;
+  try {
+    f = loanFinish(p, l);
+  } catch {}
+  if (!f || f.paidOff || l.closed) return '';
+  const cell = (a, b, c = '') => `<div><small>${a}</small><strong class="${c}">${b}</strong></div>`;
+  return `<div class="loan-ends">${cell(L('Sözleşme bitişi', 'Contract end'), f.contract ? fmtDate(f.contract) : `<button type="button" class="btn small" id="ml_term${l.id}">${L('Tarihi ekle', 'Add date')}</button>`)}${cell(L('Bu gidişle bitiş', 'At this pace'), f.end ? '≈ ' + esc(monthLabel(f.end.slice(0, 7))) : L('bitmiyor', 'never'), f.end ? '' : 'late')}${f.contract && f.end ? cell(L('Fark', 'Difference'), loanFinishWord(f), f.months > 0 ? 'pos' : f.months < 0 ? 'late' : '') : ''}</div>${f.left > 1 ? `<p class="small late">⚠️ ${L(`Bu ödemeyle sözleşme bittiğinde yaklaşık ${fmtMoney(f.left, p.currency)} borç kalır.`, `At this payment about ${fmtMoney(f.left, p.currency)} is still owed when the contract ends.`)}</p>` : ''}`;
 }
 /** Güncel borç: sabit taksitlide sözleşme anaparası, değişkende tahmini bakiye */
 /** Alış ekranındaki kısa kredi kartı: ilerleme, ödenen/kalan taksit, kalan borç üç para biriminde */
@@ -321,6 +355,7 @@ function loanEdit(p, old, opts = {}) {
    ${F('v_balance', 'Bakiye|Balance') + F('v_asof', 'Bakiye tarihi|Balance date', 'date')}
    <div class="rate-pair">${F('v_rate', 'Faiz (%)|Rate (%)') + field('v_unit', 'Birim|Unit', vals.v_unit, RATE_UNITS)}</div>${F('v_bank', 'Taksit tutarı|Repayment')}
    ${field('v_freq', 'Ödeme sıklığı|Frequency', vals.v_freq, { fortnight: '14 günde bir|Fortnightly', weekly: 'Haftalık|Weekly', monthly: 'Aylık|Monthly' }) + F('v_first', 'Sonraki taksit tarihi|Next repayment date', 'date')}
+   ${F('v_maturity', 'Kredi bitiş tarihi (bankadaki, isteğe bağlı)|Loan end date (from bank, optional)', 'date')}
    ${F('v_post', 'Faiz kesim günü|Interest posting day', 'int') + F('v_offset', 'Offset bakiyesi (isteğe bağlı)|Offset balance (optional)')}
   </div>${field('v_business', 'İş günü kuralı|Business day rule', vals.v_business, { sa: 'SA tatilleri ve hafta sonu|SA holidays & weekends', weekend: 'Hafta sonu|Weekends', none: 'Takvim günü|Calendar days' })}
   <p class="small muted">${mt('Bankadaki bugünkü (ya da bir tarihteki) bakiyeden başla; eski geçmişi girmen gerekmez. Geçmiş faiz için bankanın kestiği tutarlar esas alınır (Hareketler).|Start from the bank balance on a date; no need to enter old history. Past interest uses the amounts the bank posted (Events).')}</p></section>
@@ -440,7 +475,8 @@ function loanEdit(p, old, opts = {}) {
           freq = mv('v_freq'),
           first = mv('v_first'),
           post = Math.round(num('v_post') ?? 26),
-          offset = num('v_offset') || 0;
+          offset = num('v_offset') || 0,
+          maturity = mv('v_maturity');
         if (!(balance > 0)) err('v_balance', 'Bakiye gerekli', 'Balance required');
         if (!M.valid(asof)) err('v_asof', 'Bakiye tarihi gerekli', 'Balance date required');
         if (!(rate >= 0 && rate <= 50)) err('v_rate', 'Yıllık faiz gerekli', 'Annual rate required');
@@ -452,6 +488,8 @@ function loanEdit(p, old, opts = {}) {
             'Next repayment must be on/after the balance date',
           );
         if (!(post >= 1 && post <= 31)) err('v_post', 'Faiz kesim günü 1–31', 'Posting day 1–31');
+        if (maturity && (!M.valid(maturity) || maturity <= first || monthsBetween(asof, maturity) > 720))
+          err('v_maturity', 'Bitiş tarihi, sonraki taksitten sonra ve en çok 60 yıl içinde olmalı', 'End date must be after the next repayment and within 60 years');
         const n = periodsFor(Math.max(0, balance - offset), rate, bank, freq);
         if (n === null) err('v_bank', 'Taksit, faizi karşılamıyor', 'Repayment does not cover interest');
         return {
@@ -466,7 +504,8 @@ function loanEdit(p, old, opts = {}) {
           bank,
           start: asof,
           first,
-          n: Math.min(4000, n + 12),
+          n: Math.min(4000, maturity ? Math.max(n + 12, loanTermCount(first, maturity, freq)) : n + 12),
+          maturity,
           post,
           offset,
           grace: 'free',
@@ -547,6 +586,9 @@ function loanEdit(p, old, opts = {}) {
                   ' ' +
                   mt('yıl|years'),
               ) +
+              (a.maturity && end
+                ? ms('Sözleşme bitişi|Contract end', `${fmtDate(a.maturity)} · ${loanFinishWord({ months: pjMonths(end.scheduled || end.date, a.maturity) })}`)
+                : '') +
               (next
                 ? ms(
                     'Sıradaki taksit|Next repayment',
@@ -644,9 +686,11 @@ function loanEdit(p, old, opts = {}) {
               a,
               list.map(t => (t.interestVerified === true ? t : { ...t, interest: undefined })),
             );
+          // Yalnız ad, bitiş tarihi ya da hatırlatma değiştiyse hesap aynıdır; payları sormaya gerek yok
+          const sameMath = a.model === 'variable' && loanModel(o) === 'variable' && ['balance', 'rate', 'bank', 'freq', 'start', 'first', 'post', 'offset', 'business'].every(k => (a[k] || 0) === (o[k] || 0));
           const splits = [];
           for (const t of list) {
-            if (t.interestVerified === true) continue;
+            if (sameMath || t.interestVerified === true) continue;
             const row = loanRowFor(z.rows, t);
             if (!row) continue;
             const interest = M.round(Math.min(t.amount, row.interest)),
@@ -1532,13 +1576,15 @@ function loanAnalytics(l, p, z) {
     last = rows.at(-1);
   const a = paid(l).filter(t => KiraExport.inPeriod(t, S.period)),
     sum = k => Money.sum(a, t => t[k]);
-  const samples = z.rows.filter((x, i, r) => i % Math.ceil(r.length / 80) === 0 || i === r.length - 1);
-  const max = Math.max(1, l.balance, ...samples.map(x => x.balance));
-  const points = samples
-    .map((x, i) => `${((i + 1) * 300) / samples.length},${75 - (70 * x.balance) / max}`)
-    .join(' ');
-  const chart = `<svg role="img" aria-label="${mt('Tahmini borç|Projected debt')}" viewBox="0 0 300 80" style="width:100%;max-height:130px;color:var(--brand)"><polygon fill="currentColor" opacity=".10" points="0,75 0,${75 - (70 * l.balance) / max} ${points} 300,75"/><polyline stroke="currentColor" stroke-width="2" fill="none" points="0,${75 - (70 * l.balance) / max} ${points}"/></svg>`;
-  const aRate = l.events.filter(e => e.kind === 'rate' && e.date <= now).at(-1)?.value ?? l.rate;
+  const points = [{date:l.start, value:l.balance}, ...z.rows.map(r=>({
+    date:r.date, value:l.model === 'annuity' ? r.contract ?? r.balance : r.balance
+  }))];
+  const chart = Insights.plot({
+    title:mt('Tahmini borç|Projected debt'),topic:'balanceChart',unit:p.currency,
+    labels:[mt('Kalan borç|Balance')],index:Math.max(0,points.findLastIndex(r=>r.date<=now)),
+    rows:points.map(r=>({time:Date.parse(r.date),label:fmtDate(r.date),short:fmtDate(r.date).slice(3),values:[r.value]}))
+  });
+  const aRate = l.events.filter(e => e.kind === 'rate' && e.date <= now).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.value ?? l.rate;
   const offset = z.snapshot?.offset ?? l.offset;
   const balance =
     loanModel(l) === 'annuity' ? loanDebt(l) : (z.snapshot?.balance ?? last?.balance ?? l.balance);
@@ -1550,6 +1596,6 @@ function loanAnalytics(l, p, z) {
  ${l.method === 'daily' ? ms('Yaklaşık günlük faiz|Approx. daily interest', money((Math.max(0, balance - offset) * aRate) / 36500)) : ''}
  ${ms('Tahmini toplam faiz|Projected lifetime interest', money(z.interest))}
  <h4>${mt('Borç eğrisi · plan|Balance projection')}</h4>${chart}
- <div class="spread small"><span>${fmtDate(l.start)}</span><span>${fmtDate(z.rows.at(-1)?.date || l.first)}</span></div>
+
  <small>${mt('Tahmin, onaysız taksitlerin vadesinde ödendiğini varsayar. Kalan borcu banka ile kontrol edin.|Forecast assumes unpaid instalments are paid on time. Verify balance with the bank.')}</small></details>`;
 }

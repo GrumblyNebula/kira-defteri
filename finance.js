@@ -93,8 +93,9 @@ function financeSummary(v) {
     errors = [];
   for (const p of D.props) {
     const g = (values[p.currency] ??= { assets: 0, debt: 0, count: 0 });
-    if (p.valuation) {
-      g.assets = Money.add(g.assets, p.valuation);
+    const valuation = valueRows(p).at(-1)?.amount ?? p.valuation;
+    if (valuation > 0) {
+      g.assets = Money.add(g.assets, valuation);
       g.count++;
     }
     for (const l of D.loans.filter(l => l.propertyId === p.id && !l.closed)) {

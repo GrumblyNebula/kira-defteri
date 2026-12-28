@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.46.1';
+const APP_VERSION = '0.48.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -159,7 +159,13 @@ const parseAmount = v => {
   let s = String(v).trim().replace(/\s/g, '');
   if (!s) return null;
   // "1.234,56" (TR) veya "1234.56" ikisini de kabul et
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  // Both separators: only accept complete three-digit groups before the decimal.
+  if (s.includes(',') && s.includes('.')) {
+    if (/^[+-]?\d{1,3}(,\d{3})+\.\d+$/.test(s)) s = s.replace(/,/g, '');
+    else if (/^[+-]?\d{1,3}(\.\d{3})+,\d+$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else return NaN;
+  } else if (/^[+-]?\d{1,3}([.,])\d{3}(?:\1\d{3})+$/.test(s)) s = s.replace(/[.,]/g, '');
+  else s = s.replace(',', '.');
   const n = Number(s);
   return isFinite(n) ? n : NaN;
 };
@@ -526,12 +532,14 @@ function buildPeriodSelect() {
 // ---------------- Tekrarlayan kayıtlar ----------------
 /** Onay bekleyenler: vadesi gelmiş tekrarlayan aylar + tarihi gelmiş onaysız kayıtlar */
 function dueItems(period = S.period) {
-  const today = todayISO(),
+  const local = new Map(D.props.map(p => [p.id, todayISO(p)])),
+    latest = [...local.values()].sort().at(-1) || todayISO(),
     keys = new Set(periodMonths(period).map(m => ymKey(m.y, m.m))),
     out = [];
   for (const k of keys) {
-    if (k > today.slice(0, 7)) continue;
+    if (k > latest.slice(0, 7)) continue;
     for (const x of plannedForMonth(k)) {
+      const today = local.get(x.p.id);
       if (x.dueDate > today) continue;
       out.push({
         ...x,
@@ -544,7 +552,8 @@ function dueItems(period = S.period) {
     }
   }
   for (const t of D.tx) {
-    if (!t.pending || t.date > today || !keys.has(t.date.slice(0, 7))) continue;
+    const today = local.get(t.propertyId);
+    if (!t.pending || t.possibleDuplicate || !today || t.date > today || !keys.has(t.date.slice(0, 7))) continue;
     const p = propById(t.propertyId);
     if (p)
       out.push({
@@ -726,13 +735,11 @@ function plannedForMonth(k, propId) {
   }
   return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.r.desc.localeCompare(b.r.desc, 'tr'));
 }
-/** Dönemde bu aydan itibaren beklenen (henüz onaylanmamış) kalemler; tahmini kurla */
+/** Dönemin tamamında beklenen (henüz onaylanmamış) kalemler; tahmini kurla */
 function plannedInPeriod(period, propId) {
-  const cur = todayISO().slice(0, 7);
   const out = [];
   for (const mo of periodMonths(period)) {
     const k = ymKey(mo.y, mo.m);
-    if (k < cur) continue;
     for (const x of plannedForMonth(k, propId)) out.push({ ...x, rate: Forecast.rate(x.p.currency, k) });
   }
   return out;
@@ -836,7 +843,7 @@ function sums(list) {
       continue;
     }
     s[t.type] = Money.add(s[t.type], t.amount);
-    if (t.rate) s[t.type + 'A'] = Money.add(s[t.type + 'A'], t.amount * t.rate);
+    if (t.currency === 'AUD' || t.rate > 0) s[t.type + 'A'] = Money.add(s[t.type + 'A'], t.amount * (t.currency === 'AUD' ? 1 : t.rate));
     else s.missingRate++;
   }
   return s;
@@ -1080,6 +1087,7 @@ let softTimer = 0;
 /** Arka plan işleri (eşitleme, kur) için çizim: yazılan kutuyu silmesin, klavyeyi kapatmasın; iş bitince çizer */
 function softRender() {
   clearTimeout(softTimer);
+  if (S.view === 'leaseform' && S.leaseDirty) return;
   if (editingView() || !$('#modal').classList.contains('hidden')) softTimer = setTimeout(softRender, 1000);
   else render();
 }
@@ -1104,6 +1112,7 @@ function render() {
     else b.removeAttribute('aria-current');
   });
   const v = $('#view');
+  $('.tabbar .notice-dot')?.remove();
   if (!D.props.length && S.view !== 'ayar') {
     v.innerHTML = viewWelcome();
     bindWelcome();
@@ -1140,18 +1149,17 @@ function render() {
 
 // ---------------- Hoş geldin ----------------
 function viewWelcome() {
-  return `<div class="card" style="margin-top:10px">
-    <h2>Hoş geldin 👋</h2>
-    <p>Başlamak için ya hazırladığımız <b>kurulum dosyasını</b> içe aktar ya da ilk mülkünü elle ekle.</p>
-    <div class="grid" style="margin-top:12px">
-      <label class="btn primary block" style="text-align:center">Kurulum / yedek dosyasını içe aktar
-        <input type="file" id="wImport" accept="application/json,.json" hidden></label>
-      <button class="btn block" id="wAdd">Mülk ekle</button>
-    </div>
-  </div>
-  <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+  return `<section class="card arrival">
+    <div class="arrival-art"><img src="${esc($('.brand img').getAttribute('src'))}" alt="" width="40" height="40"><h2>${L('Hoş geldin','Welcome')}</h2></div>
+    <div class="arrival-path"><h3>${L('Portföyünü oluştur', 'Set up your portfolio')}</h3>
+    <p>${L('İlk mülkünü ekle veya mevcut kayıtlarını kurulum ya da yedek dosyandan içe aktar.', 'Add your first property or import your records from a setup file or backup.')}</p>
+    <div class="row"><button class="btn primary" id="wAdd">${L('Mülk ekle','Add property')}</button>
+      <button class="btn" id="wPick">${L('Dosyadan içe aktar','Import from file')}</button>
+      <input type="file" id="wImport" accept="application/json,.json" hidden>
+    </div></div></section><p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
 }
 function bindWelcome() {
+  $('#wPick').onclick = () => $('#wImport').click();
   $('#wAdd').onclick = () => propForm();
   $('#wImport').onchange = e => importJSON(e.target.files[0]);
 }
@@ -1177,7 +1185,7 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
   const out = [];
   for (const t of txInPeriod(null, period, mode === 'proj')) {
     if (!ids.has(t.propertyId) || (t.pending && t.possibleDuplicate)) continue;
-    const rate = t.rate || (t.pending ? Forecast.rate(t.currency, t.date.slice(0, 7)) : null);
+    const rate = t.currency === 'AUD' ? 1 : t.rate || (t.pending ? Forecast.rate(t.currency, t.date.slice(0, 7)) : null);
     out.push({
       kind: 'tx',
       t,
@@ -1187,7 +1195,7 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
       category: t.category,
       desc: t.desc,
       amount: t.amount,
-      aud: rate && t.amount != null ? t.amount * rate : null,
+      aud: rate > 0 && t.amount != null ? Money.round(t.amount * rate) : null,
       est: !!(t.pending || t.rateEst),
     });
   }
@@ -1206,18 +1214,21 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
           category: x.r.category,
           desc: x.r.desc,
           amount: x.r.amount,
-          aud: rate ? x.r.amount * rate : null,
+          aud: rate > 0 && x.r.amount != null ? Money.round(x.r.amount * rate) : null,
           est: true,
         });
       }
     }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
+function ozOperating(e) {
+  return e.amount != null && !Categories.isAcq({ type: e.type, category: e.category, acqPart: e.t?.acqPart });
+}
 function ozSums(entries) {
   const s = { in: 0, out: 0, inA: 0, outA: 0, missing: [], est: 0, acq: 0 };
   for (const e of entries) {
     if (e.amount == null) continue;
-    if (Categories.isAcq({ type: e.type, category: e.category, acqPart: e.t?.acqPart })) {
+    if (!ozOperating(e)) {
       s.acq = Money.add(s.acq, e.amount);
       continue;
     }
@@ -1232,52 +1243,49 @@ function viewOzet() {
   const mode = S.ozMode || 'real';
   const proj = mode === 'proj';
   if (proj && !Forecast.fresh()) Forecast.load();
+  const hasRentals = D.props.some(isRental);
+  if ((S.ozFilter.startsWith('p:') && !propById(S.ozFilter.slice(2))) ||
+      (S.ozFilter.startsWith('c:') && !ozScope().length) || (!hasRentals && S.ozFilter === 'all')) {
+    S.ozFilter = hasRentals ? 'all' : 'portfolio';
+    store('ozFilter', S.ozFilter);
+  }
   const scope = ozScope();
   const entries = ozEntries(scope, mode);
   const all = ozSums(entries);
   const missTx = all.missing.filter(e => e.kind === 'tx');
   const missPlan = all.missing.length - missTx.length;
-  const due = dueItems();
-  const today = todayISO();
+  const due = dueItems().filter(d => scope.includes(d.p) && !d.p.archived);
   const pre = proj ? '≈ ' : '';
   const card = p => {
     const s = ozSums(ozEntries([p], mode));
     const rental = isRental(p);
     const net = s.in - s.out;
-    return `<div class="card item" data-prop="${p.id}" data-c="${esc(Countries.normalize(p.country) || '')}">
+    return `<button type="button" class="card item" data-prop="${esc(p.id)}" data-c="${esc(Countries.normalize(p.country) || '')}">
       <div><div class="t"><span class="mini-ico">${HomeIcons.svg(p.icon)}</span>${esc(p.name)} ${countryBadge(p.country)} <span class="tag use-${useOf(p)}">${USES[useOf(p)]}</span></div>
       <div class="s">${rental || s.in ? `<span>Gelir</span> ${fmtMoney(s.in, p.currency)} · ` : ''}<span>Gider</span> ${fmtMoney(s.out, p.currency)}</div></div>
       <div class="amt"><div class="t ${net >= 0 ? 'pos' : 'neg'}">${pre}${fmtMoney(net, p.currency)}</div>
-      <div class="s">${pre}${fmtMoney(s.inA - s.outA, 'AUD')}</div></div></div>`;
+      <div class="s">${s.missing.length ? L('Eksik kur', 'Missing rate') : pre + fmtMoney(s.inA - s.outA, 'AUD')}</div></div></button>`;
   };
   // Kira şeridi: yaklaşan ve son yatan kiralar
-  const rentScope = scope.filter(isRental).map(p => p.id);
-  const upcoming = [];
-  {
-    const [y, m] = today.split('-').map(Number);
-    let yy = y,
-      mm = m;
-    for (let i = 0; i < 3; i++) {
-      for (const x of plannedForMonth(ymKey(yy, mm)))
-        if (x.r.type === 'in' && rentScope.includes(x.p.id) && x.dueDate >= today)
-          upcoming.push({ date: x.dueDate, p: x.p, amount: x.r.amount, desc: x.r.desc });
-      mm++;
-      if (mm > 12) {
-        mm = 1;
-        yy++;
-      }
+  const local = new Map(scope.filter(p=>isRental(p) && !p.archived).map(p => [p.id, todayISO(p)]));
+  const upcoming = [], months = new Set();
+  for (const today of local.values())
+    for (let i = 0; i < 3; i++) months.add(addMonthKey(today.slice(0, 7), i));
+  for (const k of months)
+    for (const x of plannedForMonth(k)) {
+      const today = local.get(x.p.id);
+      if (today && x.r.type === 'in' && x.r.category === 'Kira' && x.dueDate >= today)
+        upcoming.push({ date: x.dueDate, p: x.p, amount: x.r.amount, desc: x.r.desc });
     }
-    for (const t of D.tx)
-      if (t.pending && t.type === 'in' && rentScope.includes(t.propertyId) && t.date >= today)
-        upcoming.push({ date: t.date, p: propById(t.propertyId), amount: t.amount, desc: t.desc });
-  }
+  const rents = D.tx.filter(t => t.type === 'in' && t.category === 'Kira' && local.has(t.propertyId) && !t.possibleDuplicate);
+  for (const t of rents)
+    if (t.pending && t.date >= local.get(t.propertyId))
+      upcoming.push({ date: t.date, p: propById(t.propertyId), amount: t.amount, desc: t.desc });
   upcoming.sort((a, b) => a.date.localeCompare(b.date));
-  const recent = D.tx
-    .filter(t => !t.pending && t.type === 'in' && rentScope.includes(t.propertyId) && t.date <= today)
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 4);
+  const recent = rents.filter(t => !t.pending && t.date <= local.get(t.propertyId))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
   const rentRow = (d, p, amount, desc, ok) =>
-    `<div class="rent-row"><span class="d">${fmtDate(d).slice(0, 5)}</span><span class="n">${esc(p?.name || '?')}${desc && desc !== 'Kira' ? ` <span class="muted">· ${esc(desc)}</span>` : ''}</span><span class="a ${ok ? 'pos' : ''}">${fmtMoney(amount, p?.currency)}</span></div>`;
+    `<button type="button" data-prop="${esc(p.id)}" class="rent-row"><time datetime="${d}" title="${fmtDate(d)}" aria-label="${fmtDate(d)}">${+d.slice(-2)} ${AYLAR[+d.slice(5,7)-1].slice(0,3)}</time><span class="n" title="${esc(p.name)}">${esc(p.name)}</span><span class="a ${ok ? 'pos' : ''}">${fmtMoney(amount,p.currency)}</span></button>`;
   const f = S.ozFilter || 'all';
   const countries = [
     ...new Set(
@@ -1288,7 +1296,7 @@ function viewOzet() {
     ),
   ];
   const chip = (val, label) =>
-    `<button class="chip ${f === val ? 'active' : ''}" data-oz="${esc(val)}">${label}</button>`;
+    `<button class="chip ${f === val ? 'active' : ''}" aria-pressed="${f === val}" data-oz="${esc(val)}">${label}</button>`;
   const scopeName =
     f === 'portfolio'
       ? L('Tüm mülkler', 'All properties')
@@ -1298,6 +1306,16 @@ function viewOzet() {
           ? `${L('Kiralık', 'Rental')} · ${f.slice(2)}`
           : L('Kiralık mülkler', 'Rental properties');
   $('#view').innerHTML = `${AppIcons.firstRunHTML()}
+    <div class="ozet-head"><h2>${L('Portföy özeti', 'Portfolio overview')}</h2>
+      <div class="seg small-seg" id="ozMode"><button data-mode="real" class="${proj ? '' : 'on'}">Gerçek</button><button data-mode="proj" class="${proj ? 'on' : ''}">Projeksiyon</button></div></div>
+    <div class="chips" id="ozFilter">${hasRentals ? chip('all', L('Kiralıklar', 'Rentals')) : ''}${chip('portfolio', L('Tüm mülkler', 'All homes'))}${countries.map(c => chip('c:' + c, c)).join('')}${byUse(
+      D.props,
+    )
+      .map(p => chip('p:' + p.id, esc(p.name)))
+      .join('')}</div>
+    ${Insights.totals(all, pre)}
+    <div class="cash-grid">
+      <section class="card cash-panel">${Insights.cash(entries, proj)}</section>
     <div class="rent-strip">
       <div class="card"><div class="lbl">Yaklaşan kiralar</div>${
         upcoming
@@ -1305,23 +1323,11 @@ function viewOzet() {
           .map(u => rentRow(u.date, u.p, u.amount, u.desc, false))
           .join('') || '<div class="muted small">Yakında beklenen kira yok</div>'
       }</div>
-      <div class="card"><div class="lbl">Son yatanlar</div>${recent.map(t => rentRow(t.date, propById(t.propertyId), t.amount, t.desc, true)).join('') || '<div class="muted small">Henüz yatan kira yok</div>'}</div>
+      <div class="card"><div class="lbl">${L('Son yatan kiralar','Recent rent payments')}</div>${recent.map(t => rentRow(t.date, propById(t.propertyId), t.amount, t.desc, true)).join('') || '<div class="muted small">Henüz yatan kira yok</div>'}</div>
     </div>
-    <div class="ozet-head"><h2>${esc(periodLabel(S.period))} ${S.period.kind === 'fy' ? '<span class="tag">AU mali yılı</span>' : ''}</h2>
-      <div class="seg small-seg" id="ozMode"><button data-mode="real" class="${proj ? '' : 'on'}">Gerçek</button><button data-mode="proj" class="${proj ? 'on' : ''}">Projeksiyon</button></div></div>
-    <div class="chips" id="ozFilter">${chip('all', L('Kiralıklar', 'Rentals'))}${chip('portfolio', L('Tüm mülkler', 'All homes'))}${countries.map(c => chip('c:' + c, c)).join('')}${byUse(
-      D.props,
-    )
-      .map(p => chip('p:' + p.id, esc(p.name)))
-      .join('')}</div>
-    <div class="stats">
-      <button class="card stat" data-drill="in"><div class="lbl">Gelir (AUD)</div><div class="val pos">${pre}${fmtNum(all.inA)}</div></button>
-      <button class="card stat" data-drill="out"><div class="lbl">Gider (AUD)</div><div class="val neg">${pre}${fmtNum(all.outA)}</div></button>
-      <button class="card stat" data-drill="net"><div class="lbl">Net (AUD)</div><div class="val">${pre}${fmtNum(all.inA - all.outA)}</div></button>
     </div>
     ${occupancyCardHTML(scope.filter(isRental))}
     ${duplicateAlertHTML()}
-    <p class="muted small" style="margin:6px 0 0">${scopeName}${proj ? ' · ' + L('≈ projeksiyon: tekrarlayan bütün kalemler yatmış/ödenmiş kabul edilir, ileri tarihlerde tahmini kur', '≈ projection: all recurring items assumed received/paid, estimated rates for future dates') : ''} · ${L('detay için kutulara dokun', 'tap a box for details')}</p>
     ${
       missTx.length
         ? `<div class="alert rate-alert" style="margin-top:10px"><div><b>${missTx.length} ${L('kaydın kuru eksik', missTx.length === 1 ? 'record has no rate' : 'records have no rate')}</b> · ${missTx
@@ -1354,11 +1360,11 @@ function viewOzet() {
           .join('')}</div>`;
             })
             .join('')
-        : '<div class="card"><div class="empty" style="padding:12px">Bekleyen kayıt yok 👍</div></div>'
+        : `<div class="card"><div class="empty" style="padding:12px">${L('Onay bekleyen kayıt yok','No entries awaiting confirmation')}</div></div>`
     }
     ${ozetNotesHTML()}
-    <div class="section-title">Mülkler</div>
-    <div class="list">${byUse(D.props).map(card).join('')}</div>
+    <div class="section-title">${L('Seçili mülkler','Selected properties')}</div>
+    <div class="list">${byUse(scope).map(card).join('')}</div>
     <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
   $$('[data-mode]').forEach(
     b =>
@@ -1377,7 +1383,11 @@ function viewOzet() {
       }),
   );
   const act = $('#ozFilter .active');
-  act && act.scrollIntoView({ inline: 'center', block: 'nearest' });
+  if (act) {
+    const rail = act.parentElement;
+    rail.scrollLeft += act.getBoundingClientRect().left - rail.getBoundingClientRect().left - (rail.clientWidth - act.offsetWidth) / 2;
+  }
+  Insights.bindCash(entries, scopeName, proj);
   $$('[data-drill]').forEach(b => (b.onclick = () => drillDown(b.dataset.drill, entries, scopeName, proj)));
   $('#fixRates') &&
     ($('#fixRates').onclick = async e => {
@@ -1392,21 +1402,30 @@ function viewOzet() {
       (b.onclick = async () => {
         const k = b.dataset.payall;
         const items = due.filter(d => d.key === k);
+        if (items.some(d => d.r?.lease && d.key === leaseLastPeriod(d.r.lease) && leaseDeposit(d.p,d.r.lease).last > 0.004))
+          return toast(L('Peşin alınmış son ay kirasını ayrı kontrol edin.', 'Review prepaid final rent separately.'));
         if (items.some(d => d.t?.loanId))
           return toast(
             L('Mortgage taksitlerini tek tek onaylayın.', 'Confirm mortgage payments individually.'),
           );
         if (
           !(await confirmBox(
-            `${AYLAR[+k.slice(5) - 1]} ${k.slice(0, 4)}: ${items.length} kayıt tanımlı tutarlarla, vade tarihleriyle onaylansın mı?`,
+            `${AYLAR[+k.slice(5) - 1]} ${k.slice(0, 4)}: ${items.length} ${L('kayıt onaylansın mı? Geçmiş aylarda vade tarihi, bu ayda mülkün yerel tarihi kullanılır.', 'entries to confirm. Past months use the due date, the current month uses the local date of the property. Continue?')}`,
           ))
         )
           return;
         b.disabled = true;
         b.textContent = 'Kaydediliyor…';
-        for (const d of items) if (d.kind === 'tx') await confirmTx(d.t, { silent: true });
-        const { noRate } = await saveOccurrences(items.filter(d => d.kind !== 'tx'));
-        toast(`${items.length} kayıt onaylandı${noRate ? ` · ${noRate} kaydın kuru eksik` : ''}`);
+        let confirmed = 0;
+        try {
+          for (const d of items) if (d.kind === 'tx' && await confirmTx(d.t, {silent:true})) confirmed++;
+          const { n, noRate } = await saveOccurrences(items.filter(d => d.kind !== 'tx'));
+          confirmed += n;
+          toast(`${confirmed} ${L('kayıt onaylandı','entries confirmed')}${noRate ? ' · '+noRate+' '+L('kur eksik','missing rates') : ''}`);
+        } catch (error) {
+          toast(`${confirmed} ${L('kayıt onaylandı','entries confirmed')} · ${error.message}`,5000);
+          await loadAll();
+        }
         render();
       }),
   );
@@ -1415,8 +1434,11 @@ function viewOzet() {
       (b.onclick = async () => {
         const d = due[+b.dataset.skip];
         if (!(await confirmBox(`${d.p.name} · ${d.r.desc} (${d.key}) atlansın mı?`))) return;
-        d.r.skips = [...(d.r.skips || []), d.key];
-        await save('recurring', d.r);
+        // Keep the underlying base amount, not the amount of this month's step.
+        const rule = await DB.get('recurring',d.r.id) || D.recurring.find(r=>r.id===d.r.id);
+        if (!rule || rule.deleted) return render();
+        const {lease, ...base} = rule;
+        await save('recurring', {...base, skips:[...new Set([...(rule.skips || []),d.key])]});
         render();
       }),
   );
@@ -1434,7 +1456,7 @@ function viewOzet() {
 
 /** Gelir / Gider / Net detayı: mülke ve kategoriye göre dağılım, sonra tek tek kayıtlar */
 function drillDown(kind, entries, scopeName, proj) {
-  const list = entries.filter(e => kind === 'net' || e.type === kind);
+  const list = entries.filter(e => ozOperating(e) && (kind === 'net' || e.type === kind));
   const pre = proj ? '≈ ' : '';
   const sign = e => (kind === 'net' && e.type === 'out' ? -1 : 1);
   const group = keyFn => {
@@ -1452,7 +1474,7 @@ function drillDown(kind, entries, scopeName, proj) {
   const title = kind === 'in' ? 'Gelir' : kind === 'out' ? 'Gider' : 'Net';
   const byProp = group(e => e.p.id);
   const byCat = kind === 'net' ? group(e => e.type) : group(e => e.category || 'Diğer');
-  const total = list.reduce((a, e) => a + (e.aud == null ? 0 : sign(e) * e.aud), 0);
+  const total = Money.sum(list, e => sign(e) * (e.aud ?? 0));
   const row = (label, g) =>
     `<div class="spread drill-row"><span>${label} <span class="small muted">(${g.n})</span></span><strong>${pre}${fmtMoney(g.aud, 'AUD')}${g.miss ? ` <span class="tag warn">${g.miss} kur yok</span>` : ''}</strong></div>`;
   openModal(
@@ -1494,9 +1516,10 @@ function tickDate(p, due) {
   return due && Mortgage.valid(due) && due.slice(0, 7) < today.slice(0, 7) ? due : today;
 }
 async function confirmTx(t, { silent = false } = {}) {
-  if (t?.loanId) return Loans.pay(t);
+  if (!t) return false;
+  if (t.loanId) return Loans.pay(t);
   const cur = await DB.get('tx', t.id);
-  if (!cur) return;
+  if (!cur || !cur.pending || cur.deleted) return false;
   const date = tickDate(propById(cur.propertyId), cur.date);
   const r = isManualRate(cur) ? null : await Rates.get(cur.currency, date);
   await save('tx', {
@@ -1523,6 +1546,7 @@ async function confirmTx(t, { silent = false } = {}) {
     );
     render();
   }
+  return true;
 }
 /** Planlı/bekleyen kalemi onayla: tarih = işaretlendiği gün (geçmiş aylarda vade günü), kur = o günün kuru */
 async function confirmPlanned(x) {
@@ -1543,9 +1567,12 @@ async function confirmPlanned(x) {
 
 function payDue(d) {
   if (d.kind === 'tx') return confirmTx(d.t);
-  const t = todayISO();
+  const lease = d.r.lease;
+  if (lease && d.key === leaseLastPeriod(lease) && leaseDeposit(d.p,lease).last > 0.004)
+    return rentForm(d.p,lease,d.key);
+  const t = todayISO(d.p);
   // Geçmiş aylar için vade tarihi, bu ay için bugün öneriliyor (formda değiştirilebilir)
-  const date = d.key < t.slice(0, 7) ? d.dueDate : d.dueDate > t ? d.dueDate : t;
+  const date = d.dueDate.slice(0, 7) < t.slice(0, 7) ? d.dueDate : d.dueDate > t ? d.dueDate : t;
   txForm(
     {
       type: d.r.type,
@@ -1773,9 +1800,9 @@ function viewProperty() {
         const est = Forecast.rate(p.currency, k);
         const state = k > curKey ? 'planlı' : x.dueDate < todayISO(p) ? 'gecikti' : 'bekleyen';
         return `<tr class="planned">
-      <td><label class="tick"><input type="checkbox" data-tick="${esc(x.r.id)}" aria-label="${type === 'in' ? 'Yattı' : 'Ödendi'}">
+      <td><label class="tick"><input type="checkbox" data-tick="${esc(x.r.id)}" data-key="${x.key}" aria-label="${type === 'in' ? 'Yattı' : 'Ödendi'}">
         <span><span class="pdesc">${x.r.leaseId ? rentLabel(x.key) : esc(x.r.desc)}</span> <span class="tag ${state === 'gecikti' ? 'warn' : ''}">${state}</span>
-        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button>${x.r.leaseId && x.dueDate <= todayISO(p) ? ` <button class="link" data-rentst="${esc(x.r.leaseId)}|${x.key}">${L('Kısmen / yatmadı', 'Partly / not paid')}</button>` : ''}</span></span></label></td>
+        <span class="small muted" style="display:block">${fmtDate(x.dueDate)} · ${esc(x.r.category || '')} <button class="link cal-mini" data-calplan="${esc(x.r.id)}" data-key="${x.key}" aria-label="${L('Takvime ekle', 'Add to calendar')}">📅</button>${x.r.leaseId && x.dueDate <= todayISO(p) ? ` <button class="link" data-rentst="${esc(x.r.leaseId)}|${x.key}">${L('Kısmen / yatmadı', 'Partly / not paid')}</button>` : ''}</span></span></label></td>
       <td class="num">${fmtMoney(x.r.amount, p.currency)}<div class="small muted">${est ? '≈ ' + fmtMoney(x.r.amount * est, 'AUD') : ''}</div></td></tr>`;
       })
       .join('');
@@ -1841,6 +1868,7 @@ function viewProperty() {
     })()}`}
     <button class="fab" id="fab" aria-label="Kayıt ekle">+</button>`;
   bindDuplicateAlert();
+  Insights.propertyIcons();
   $('#backRoot').onclick = closeProperty;
   bindDepositMonth(p);
   $$('[data-rentst]').forEach(
@@ -1856,7 +1884,7 @@ function viewProperty() {
       (b.onclick = e => {
         e.preventDefault();
         e.stopPropagation();
-        const x = planned.find(y => y.r.id === b.dataset.calplan);
+        const x = planned.find(y => y.r.id === b.dataset.calplan && y.key === b.dataset.key);
         x && calendarDialog(plannedEvent(p, x));
       }),
   );
@@ -1912,7 +1940,7 @@ function viewProperty() {
   $$('[data-tick]').forEach(
     c =>
       (c.onchange = async () => {
-        const x = planned.find(it => it.r.id === c.dataset.tick);
+        const x = planned.find(it => it.r.id === c.dataset.tick && it.key === c.dataset.key);
         if (!x) return;
         // Son ayın kirası peşin alındıysa ikinci kez gelir yazılmasın: ay penceresi açılır
         const lease = x.r.leaseId && leaseData(p).leases.find(z => z.id === x.r.leaseId);
@@ -3820,7 +3848,7 @@ function legacyImportForm() {
 /** Excel için planlı kalemler (TAHMİN sayfası) */
 function planRows(prop, period) {
   const cur = todayISO().slice(0, 7);
-  const rec = plannedInPeriod(period, prop.id).map(x => ({
+  const rec = plannedInPeriod(period, prop.id).filter(x => !Categories.isAcq(x.r)).map(x => ({
     dueDate: x.dueDate,
     type: x.r.type,
     category: x.r.category,
@@ -3830,14 +3858,14 @@ function planRows(prop, period) {
     state: x.key > cur ? 'planlı' : x.dueDate < todayISO() ? 'gecikti' : 'bekleyen',
   }));
   const pend = txInPeriod(prop.id, period, true)
-    .filter(t => t.pending && !t.possibleDuplicate)
+    .filter(t => t.pending && !t.possibleDuplicate && !Categories.isAcq(t))
     .map(t => ({
       dueDate: t.date,
       type: t.type,
       category: t.category,
       desc: t.desc,
       amount: t.amount,
-      rate: t.rate || Forecast.rate(t.currency, t.date.slice(0, 7)),
+      rate: t.currency === 'AUD' ? 1 : t.rate || Forecast.rate(t.currency, t.date.slice(0, 7)),
       state: 'bekleyen',
     }));
   return [...rec, ...pend].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -3861,7 +3889,7 @@ function summaryBook(period) {
   return KiraExport.summaryWorkbook(D.props, D.tx, period, any ? plans : null, Forecast.note());
 }
 
-async function syncWorkbooks(selectedPeriod) {
+async function syncWorkbooks(selectedPeriod, stop = () => false) {
   await Forecast.load();
   const periods = new Map([[periodLabel(selectedPeriod), selectedPeriod]]);
   const y0 = new Date().getFullYear();
@@ -3880,7 +3908,10 @@ async function syncWorkbooks(selectedPeriod) {
   }
   for (const [label, period] of periods) {
     const fiscal = period.kind === 'fy' ? `AU Mali Yıl ${label}` : null;
-    for (const property of D.props) {
+    for (const { id } of D.props) {
+      if (stop()) return count;
+      const property = propById(id);
+      if (!property) continue;
       const entries = D.tx.filter(entry => entry.propertyId === property.id);
       if (!entries.some(entry => KiraExport.inPeriod(entry, period)) && !planRows(property, period).length)
         continue;
@@ -3891,6 +3922,7 @@ async function syncWorkbooks(selectedPeriod) {
       !D.props.some(p => planRows(p, period).length)
     )
       continue;
+    if (stop()) return count;
     await upload(fiscal || 'Özet', summaryBook(period));
     if (KiraExport.sharedGroups(D.tx, period).length) {
       await upload(`Ortak Giderler/${label}`, KiraExport.sharedWorkbook(D.props, D.tx, period));
@@ -4063,6 +4095,7 @@ function pcloudCardHTML() {
       <span class="k">Klasör</span><span>${c.folderId !== undefined ? esc(c.folderName) + (!['mülk defteri', 'kira defteri'].includes(c.folderName.toLocaleLowerCase('tr')) ? ' <span class="tag warn">beklenen: Mülk Defteri</span>' : '') : '<span class="late">seçilmedi</span>'}</span>
       <span class="k">Son eşitleme</span><span>${c.lastSync ? new Date(c.lastSync).toLocaleString(I18N.locale()) : '—'}</span>
       <span class="k">Köprü</span><span>${PCloud.bridge() ? '✓ girildi' : '<span class="late">girilmedi</span>'}</span>
+      ${Sync.archiving ? `<span class="k">${L('Excel arşivi', 'Excel archive')}</span><span>${L('arkada yükleniyor, beklemene gerek yok', 'uploading in the background, no need to wait')}</span>` : ''}
       <span class="k">Son yedek</span><span>${c.lastBackup ? new Date(c.lastBackup).toLocaleDateString(I18N.locale()) : '—'}</span>
       ${c.lastBackupError ? `<span class="k">Yedek hatası</span><span class="late small">${esc(c.lastBackupError)}</span>` : ''}
       ${c.lastError ? `<span class="k">Son hata</span><span class="late small">${esc(c.lastError)}</span>` : ''}
@@ -4970,6 +5003,43 @@ const Sync = {
   timer: null,
   error: null,
   pending: false,
+  retried: false,
+  /** Excel arşivi ve haftalık yedek: veri eşitlendikten sonra arkada sürer, yeni eşitlemeyi bekletmez.
+   *  (İlk eşitlemede 60'tan fazla dosya yükler; önceden bu sürede simge dönüp duruyordu.) */
+  archiving: null,
+  archiveNext: null,
+  archiveStop: false,
+  archive(period) {
+    if (period) this.archiveNext = period;
+    if (this.archiving) return this.archiving;
+    const work = async () => {
+      let n = 0;
+      try {
+        while (this.archiveNext) {
+          const next = this.archiveNext;
+          this.archiveNext = null;
+          n = await syncWorkbooks(next, () => this.archiveStop);
+          if (this.archiveStop) return void (this.archiveNext ||= next);
+        }
+        if (n) toast(L(`${n} Excel güncellendi`, `${n} Excel files updated`));
+      } catch (e) {
+        console.warn(e);
+        const c = PCloud.conf;
+        if (!c.token) return;
+        c.lastError = `${L('Excel arşivi', 'Excel archive')}: ${e.message} · ${new Date().toLocaleString(I18N.locale())}`;
+        PCloud.conf = c;
+        toast(L('Veriler eşitlendi, Excel arşivi yüklenemedi: ', 'Data synced; the Excel archive failed: ') + e.message, 6000);
+      }
+      if (!this.archiveStop) await weeklyBackup(false); // hata eşitlemeyi durdurmaz, kartta gösterilir
+    };
+    this.archiving = work().finally(() => {
+      this.archiving = null;
+      this.archiveStop = false;
+      refreshStatus();
+    });
+    refreshStatus();
+    return this.archiving;
+  },
   schedule() {
     if (!PCloud.connected() || PCloud.conf.folderId === undefined) return;
     this.pending = true;
@@ -5173,6 +5243,11 @@ const Sync = {
       step = 'Belge silme/taşıma';
       if (await purgeOrphanDocs()) changed = true;
       if (await this.cloudOps()) changed = true;
+      // Silinen evin klasörü, arkadaki Excel yüklemesiyle yeniden oluşmasın
+      if (this.archiving && (await DB.get('meta', 'cloudFolderOps'))?.list?.length) {
+        this.archiveStop = true;
+        await this.archiving;
+      }
       if (await this.folderOps()) changed = true;
       for (let attempt = 0; attempt < 3; attempt++) {
         step = 'Veri dosyasını bulma';
@@ -5242,9 +5317,7 @@ const Sync = {
       } catch (e) {
         console.warn(e);
       }
-      step = 'Excel arşivi';
-      const workbooks = manual ? await syncWorkbooks(selectedPeriod) : 0;
-      await weeklyBackup(false); // hata eşitlemeyi durdurmaz, kartta gösterilir
+      this.retried = false;
       const c = PCloud.conf;
       c.lastSync = Date.now();
       c.lastError = null;
@@ -5252,9 +5325,10 @@ const Sync = {
       const de = this.docErrors || [];
       if (manual || merged || docs || de.length)
         toast(
-          `${de.length ? 'Eşitleme tamamlanamadı' : 'Eşitlendi'}${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}${workbooks ? ` · ${workbooks} Excel güncellendi` : ''}${de.length ? ` · ${de.length} belge yüklenemedi` : ''}`,
+          `${de.length ? 'Eşitleme tamamlanamadı' : 'Eşitlendi'}${merged ? ` · ${merged} değişiklik geldi` : ''}${docs ? ` · ${docs} belge yüklendi` : ''}${de.length ? ` · ${de.length} belge yüklenemedi` : ''}`,
           de.length ? 5000 : 3000,
         );
+      this.archive(manual ? selectedPeriod : null);
     } catch (e) {
       const msg = `${step}: ${e.message}`;
       this.error = new Error(msg);
@@ -5262,6 +5336,7 @@ const Sync = {
       const c = PCloud.conf;
       c.lastError = msg + ' · ' + new Date().toLocaleString(I18N.locale());
       PCloud.conf = c;
+      if (e.late && !this.retried) this.retried = this.pending = true; // bağlantı takıldıysa bir kez kendiliğinden dene
       if (manual) toast('Eşitlenemedi — ' + msg, 7000);
       changed = true;
     } finally {
@@ -5359,7 +5434,8 @@ async function fillMissingRates({ quiet = true } = {}) {
             };
         }
       }
-      if (patch) updates.push({ id: entry.id, date: entry.date, currency: entry.currency, patch });
+      // Aynı kuru yeniden yazmak kaydı "değişmiş" gösterir: her açılışta boşuna yükleme ve öteki cihazın düzeltmesini ezme
+      if (patch && Object.keys(patch).some(k => (entry[k] ?? '') !== (patch[k] ?? ''))) updates.push({ id: entry.id, date: entry.date, currency: entry.currency, patch });
     }
     if (updates.length) {
       count = await new Promise((resolve, reject) => {
@@ -5488,7 +5564,7 @@ async function init() {
     );
   buildPeriodSelect();
   $('#openSettings').onclick = () => {
-    if (S.view === 'ayar') return;
+    if (S.view === 'ayar' || !leaveLeaseForm()) return;
     closeModal();
     S.view = 'ayar';
     S.propOpen = null;
@@ -5498,10 +5574,7 @@ async function init() {
   };
   $('#syncNow').onclick = () => {
     if (PCloud.connected() && PCloud.conf.folderId !== undefined) Sync.run(true);
-    else {
-      S.view = 'ayar';
-      render();
-    }
+    else $('#openSettings').click();
   };
   $$('.tabbar button').forEach(
     b =>
@@ -5613,7 +5686,7 @@ async function init() {
     if (document.visibilityState === 'visible') refresh();
   });
   window.addEventListener('online', refresh);
-  if ('serviceWorker' in navigator && location.protocol === 'https:')
+  if ('serviceWorker' in navigator && window.isSecureContext && ['https:', 'http:'].includes(location.protocol))
     navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 let lastErrorToast = 0;
