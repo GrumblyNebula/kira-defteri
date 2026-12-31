@@ -280,7 +280,7 @@ function pjLoanCard(p, box) {
   box.innerHTML = `<section class="card pj" id="pjLoan"><div class="spread"><h3>${L('Projeksiyon', 'Projection')}</h3><button type="button" class="btn small" id="pjFull">⤢ ${L('Yatık tam ekran', 'Full screen')}</button></div>
     ${open.length > 1 ? `<label class="fld"><span>${L('Kredi', 'Loan')}</span><select class="sel" id="pjPick">${open.map(x => `<option value="${esc(x.id)}" ${x.id === l.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     ${b.trial ? `<div class="fields2 pj-trial"><label class="fld"><span>${L('Borç (deneme)', 'Debt (trial)')}</span><input class="inp" id="pjAmount" inputmode="decimal" value="${st.amount ? pjNum(st.amount) : ''}" placeholder="0"></label><label class="fld"><span>${L('Vade (yıl)', 'Term (years)')}</span><input class="inp" id="pjYears" inputmode="numeric" value="${st.years || 30}"></label></div>` : ''}
-    <div class="pj-chart"></div><div class="pj-legend small muted"><span><i class="dash"></i>${L('şimdiki plan', 'current plan')}</span><span><i></i>${L('deneme', 'trial')}</span><span>${L('Mavi noktayı sürükleyebilirsin', 'Drag the blue dot')}</span></div>
+    <div class="pj-chart"></div><div class="pj-legend small muted"><span><i class="dash"></i>${L('şimdiki plan', 'current plan')}</span><span><i></i>${L('deneme', 'trial')}</span><span>${L('Çizginin ucundaki noktayı sürükleyebilirsin', 'Drag the dot at the end of the line')}</span></div>
     <div id="pjOut" aria-live="polite"></div>
     <div id="pjCtl" ${b.debt > 0.5 ? '' : 'hidden'}>
     ${pjSlider('pay', `${lockBtn('pay')} ${L('Ödeme', 'Payment')} <small>${freq}</small>`, { max: Math.max(maxPay, Math.ceil(st.pay * 1.25)), step: pjStep(maxPay), value: st.pay, txt: pjNum(st.pay) })}
@@ -716,11 +716,7 @@ function pjAmCard(p, box, z, o, R) {
     $('#pjWarn', root).innerHTML = noteHTML();
     $('#pjSrcBox', root).innerHTML = srcHTML();
     $('#pjSrc', root).onclick = () => {
-      INFL_UI.cur = p.currency;
-      S.view = 'ayar';
-      Nav.push();
-      render();
-      setTimeout(() => $('#extraCard')?.previousElementSibling?.scrollIntoView(), 80);
+      openInflation(p.currency);
     };
     pjPut(root, 'rent', pjNum(st.rent), st.rent);
     const r = st.rAuto ? mdl.off(p.currency, 1) : st.raise;

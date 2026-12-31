@@ -388,17 +388,41 @@ function ringSVG(ratio, size = 104) {
     col = pct >= 1 ? INV_C.ok : pct >= 0.5 ? INV_C.in : INV_C.out;
   return `<svg class="inv-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${L('Amortisman', 'Payback')} ${ratio == null ? '—' : yrPct(pct,0)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${INV_C.gray}" stroke-width="10"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${shown ? col : 'none'}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(shown * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 6}" text-anchor="middle" fill="currentColor" font-size="${size > 80 ? (pct >= 10 ? 16 : 20) : 11}" font-weight="600">${text}</text></svg>`;
 }
-// The cumulative chart is a cash ledger. The valuation, debt and forecast are separate
-// snapshots, never attached to the last historic transaction.
+/** Birikimli çizgi: harcanan ve gelen; bugün noktasında kalan borç eklenmiş seviye ve başa baş tahmini.
+    31.12.2026'da bu hali istendi (0.48.0'da kalkmıştı); işaretleri kaldırma. */
 function cumulativeSVG(z) {
-  if (!z.series.length) return `<p class="small muted">${L('Henüz hareket yok.', 'No entries yet.')}</p>`;
-  const rows = z.series.map(([k,out,inc])=>({
-    time: mIdx(k), label: Insights.month(k), short:k.slice(5)+'/'+k.slice(0,4), values:[inc,out]
-  }));
-  const notes = [L('Hareket olan aylar gösterilir. Alış ve taksitler dahil, güncel değer ve kalan borç hariç.', 'Months with entries only. Includes purchase and instalments, excludes current value and outstanding debt.')];
-  if (z.payback && z.payback !== 'done') notes.push(L('Tahmini başa baş ayı ', 'Estimated break-even month ')+Insights.month(z.payback.slice(0,7))+'.');
-  return Insights.plot({title:L('Birikimli','Cumulative'),topic:'flows',rows,unit:z.unit,
-    labels:[L('Gelen','Received'),L('Harcanan','Spent')],foot:notes.join(' ')});
+  const s = z.series;
+  if (s.length < 2) return `<p class="small muted">${L('Grafik için en az iki ayın kaydı gerekli.', 'At least two months of entries are needed.')}</p>`;
+  const W = 340,
+    H = 160,
+    pl = 8,
+    pr = 8,
+    pt = 12,
+    pb = 22,
+    first = s[0][0],
+    endKey = z.payback && z.payback !== 'done' ? z.payback.slice(0, 7) : s.at(-1)[0],
+    mIdx = k => (+k.slice(0, 4) - +first.slice(0, 4)) * 12 + (+k.slice(5, 7) - +first.slice(5, 7)),
+    n = Math.max(1, mIdx(endKey)),
+    top = Math.max(z.outTotal, z.gotTotal, ...s.map(x => Math.max(x[1], x[2]))) * 1.05 || 1,
+    X = k => pl + ((W - pl - pr) * mIdx(k)) / n,
+    Y = v => pt + (H - pt - pb) * (1 - v / top),
+    line = (i, col, dash = '') =>
+      `<polyline points="${s.map(x => X(x[0]).toFixed(1) + ',' + Y(x[i]).toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${dash}/>`;
+  const lastK = s.at(-1)[0],
+    yStart = first.slice(0, 4),
+    yEnd = endKey.slice(0, 4);
+  let extra = '';
+  if (z.debt > 0)
+    extra += `<line x1="${X(lastK)}" y1="${Y(s.at(-1)[1])}" x2="${X(lastK)}" y2="${Y(z.outTotal)}" stroke="${INV_C.out}" stroke-width="2" stroke-dasharray="2 3"/><circle cx="${X(lastK)}" cy="${Y(z.outTotal)}" r="4" fill="${INV_C.out}"><title>${L('Kalan borç dahil', 'Incl. remaining debt')}: ${fmtUnit(z.outTotal, z.unit)}</title></circle>`;
+  if (z.payback && z.payback !== 'done')
+    extra += `<line x1="${X(lastK)}" y1="${Y(z.gotTotal)}" x2="${X(endKey)}" y2="${Y(z.outTotal)}" stroke="${INV_C.in}" stroke-width="2" stroke-dasharray="2 3"/><line x1="${X(lastK)}" y1="${Y(z.outTotal)}" x2="${X(endKey)}" y2="${Y(z.outTotal)}" stroke="${INV_C.out}" stroke-width="1.5" stroke-dasharray="2 3"/><circle cx="${X(endKey)}" cy="${Y(z.outTotal)}" r="4.5" fill="${INV_C.ok}"><title>${L('Tahmini başa baş', 'Estimated break-even')}: ${esc(endKey)}</title></circle>`;
+  if (z.value && invPrefs().value)
+    extra += `<circle cx="${X(lastK)}" cy="${Y(z.gotTotal)}" r="4" fill="${INV_C.value}"><title>${L('Bugünkü değer dahil', 'Incl. current value')}: ${fmtUnit(z.gotTotal, z.unit)}</title></circle>`;
+  return `<svg class="inv-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${L('Birikimli harcanan ve gelen', 'Cumulative spent and received')}">
+    <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="currentColor" opacity=".25"/>
+    ${line(1, INV_C.out)}${line(2, INV_C.in)}${extra}
+    <text x="${pl}" y="${H - 6}" font-size="11" fill="currentColor" opacity=".7">${yStart}</text><text x="${W - pr}" y="${H - 6}" font-size="11" fill="currentColor" opacity=".7" text-anchor="end">${yEnd}${z.payback && z.payback !== 'done' ? ' ?' : ''}</text></svg>
+    <div class="inv-legend"><span><i style="background:${INV_C.out}"></i>${L('Harcanan', 'Spent')}</span><span><i style="background:${INV_C.in}"></i>${L('Gelen', 'Received')}</span>${z.value && invPrefs().value ? `<span><i style="background:${INV_C.value}"></i>${L('Bugünkü değer dahil', 'Incl. current value')}</span>` : ''}${z.payback && z.payback !== 'done' ? `<span><i style="background:${INV_C.ok}"></i>${L('Tahmini başa baş', 'Est. break-even')}</span>` : ''}</div>`;
 }
 /** Para nereye gitti: gruplu yatay çubuk + kalem kalem liste */
 function breakdownHTML(z) {
@@ -504,7 +528,7 @@ function invDataNotes(zs, o) {
     );
   if (miss) notes.push(L(`${miss} kayıtta kur ya da altın fiyatı eksik; hesaba katılmadı (internet gelince tamamlanır).`, `${miss} entries lack a rate or gold price and are left out (filled when online).`));
   if (o.infl && o.unit !== 'XAU') {
-    notes.push(L(`Enflasyon: ${Infl.names(o.unit, 'past') || 'TÜİK'}, son 12 ay ${pctTxt(Infl.mean(o.unit, 1))}. Ayarlar › Enflasyon ve kur'dan değiştirilir.`, `Inflation: ${Infl.names(o.unit, 'past') || 'TurkStat'}, last 12 months ${pctTxt(Infl.mean(o.unit, 1))}. Change it in Settings › Inflation and rates.`));
+    notes.push(L(`Enflasyon: ${Infl.names(o.unit, 'past') || 'TÜİK'}, son 12 ay ${pctTxt(Infl.mean(o.unit, 1))}. Yatırım › Enflasyon'dan değiştirilir.`, `Inflation: ${Infl.names(o.unit, 'past') || 'TurkStat'}, last 12 months ${pctTxt(Infl.mean(o.unit, 1))}. Change it in Investment › Inflation.`));
   }
   if (o.unit === 'XAU') {
     const g = ExtraData.goldLast();
@@ -533,8 +557,10 @@ async function invPrepare() {
 }
 /** Alttaki "Yatırım" sekmesi: evlerin karşılaştırması ve toplamlar */
 function viewYatirim() {
+  if (S.invTab === 'infl') return viewInflation();
   const v = $('#view');
-  v.innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2>${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  v.innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2>${invTabHTML()}${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  bindInvTab();
   bindInvControls();
   const body = $('#invBody');
   invPrepare().then(R => {

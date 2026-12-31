@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.48.0';
+const APP_VERSION = '0.49.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -633,7 +633,7 @@ function freeRecTxId(rid, k) {
   return uid();
 }
 const occSaving = new Set();
-async function saveOccurrences(items, { date } = {}) {
+async function saveOccurrences(items, { date, early } = {}) {
   const fresh = items.filter(x => !occTaken(x.r, x.key) && !occSaving.has(x.r.id + '|' + x.key)),
     keys = fresh.map(x => x.r.id + '|' + x.key);
   keys.forEach(k => occSaving.add(k));
@@ -663,6 +663,7 @@ async function saveOccurrences(items, { date } = {}) {
           recurringId: x.r.id,
           recurPeriod: x.key,
           pending: false,
+          ...(early ? { early: true } : {}),
           createdBy: who(),
           confirmedBy: who(),
           updatedAt: Date.now(),
@@ -1515,17 +1516,58 @@ function tickDate(p, due) {
   const today = todayISO(p);
   return due && Mortgage.valid(due) && due.slice(0, 7) < today.slice(0, 7) ? due : today;
 }
+/** Vadesi gelmemiş kayıt işaretlendi: hangi tarihle işlensin? 'today' | 'due' | null (vazgeçildi) */
+function earlyBox({ name, amount, due, today }) {
+  const month = d => `${AYLAR[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`,
+    opt = (id, title, note) => `<button type="button" class="btn block early-opt" id="${id}"><b>${title}</b><small>${note}</small></button>`;
+  return new Promise(res => {
+    openModal(
+      `<h3>${L('Vadesi gelmemiş kayıt', 'Entry not yet due')}</h3>
+      <p class="small"><b data-no-i18n>${esc(name)}</b> · ${amount}</p>
+      <p>${L(`Bu kaydın vadesi <b>${fmtDate(due)}</b>. Hangi tarihle muhasebeleştirilsin?`, `This entry is due on <b>${fmtDate(due)}</b>. Which date should it be booked under?`)}</p>
+      <div class="early-opts">${opt('eToday', L(`Bugünün tarihiyle · ${fmtDate(today)}`, `Today’s date · ${fmtDate(today)}`), L(`${month(today)} kayıtlarında yer alır.`, `Appears under ${month(today)}.`))}${opt('eDue', L(`Vade tarihiyle · ${fmtDate(due)}`, `Due date · ${fmtDate(due)}`), L(`${month(due)} kayıtlarında yer alır. Kuru o güne kadar tahminidir.`, `Appears under ${month(due)}. Its rate is an estimate until that day.`))}</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" id="cNo">${L('Vazgeç', 'Cancel')}</button></div>`,
+      el => {
+        for (const [id, v] of [['eToday', 'today'], ['eDue', 'due'], ['cNo', null]])
+          $('#' + id, el).onclick = () => {
+            closeModal();
+            res(v);
+          };
+      },
+    );
+  });
+}
+/** Vade tarihi ileride olan onaylı kayıt "early" taşır: açılıştaki "ileri tarihli kayıt bekler" kuralı ona dokunmaz */
+async function earlyDate(p, name, amount, due) {
+  const today = todayISO(p);
+  if (!(due > today)) return { date: tickDate(p, due) };
+  const pick = await earlyBox({ name, amount: fmtMoney(amount, p.currency), due, today });
+  return pick ? { date: pick === 'due' ? due : today, early: pick === 'due' } : null;
+}
 async function confirmTx(t, { silent = false } = {}) {
   if (!t) return false;
   if (t.loanId) return Loans.pay(t);
   const cur = await DB.get('tx', t.id);
   if (!cur || !cur.pending || cur.deleted) return false;
-  const date = tickDate(propById(cur.propertyId), cur.date);
+  const home = propById(cur.propertyId),
+    pick = silent ? { date: tickDate(home, cur.date) } : await earlyDate(home, cur.desc, cur.amount, cur.date);
+  if (!pick) {
+    render();
+    return false;
+  }
+  const { date } = pick;
   const r = isManualRate(cur) ? null : await Rates.get(cur.currency, date);
+  // Pencere açıkken kayıt eşitlemeyle değişmiş ya da başka yerden onaylanmış olabilir
+  const now = await DB.get('tx', t.id);
+  if (!now || !now.pending || now.deleted || now.date !== cur.date || now.currency !== cur.currency) {
+    render();
+    return false;
+  }
   await save('tx', {
-    ...cur,
+    ...now,
     pending: false,
     date,
+    ...(pick.early ? { early: true } : {}),
     confirmedBy: who(),
     ...(isManualRate(cur)
       ? {}
@@ -1550,13 +1592,10 @@ async function confirmTx(t, { silent = false } = {}) {
 }
 /** Planlı/bekleyen kalemi onayla: tarih = işaretlendiği gün (geçmiş aylarda vade günü), kur = o günün kuru */
 async function confirmPlanned(x) {
-  const date = tickDate(x.p, x.dueDate);
-  if (x.r.leaseId && x.dueDate > todayISO(x.p)) {
-    toast(L('Bu kira henüz vadeye gelmedi.', 'Rent is not due yet.'));
-    render();
-    return;
-  }
-  const z = await saveOccurrences([x]);
+  const pick = await earlyDate(x.p, x.r.leaseId ? rentLabel(x.key) : x.r.desc, x.r.amount, x.dueDate);
+  if (!pick) return render();
+  const { date } = pick;
+  const z = await saveOccurrences([x], pick);
   if (!z.n) return render();
   toast(
     `${x.r.desc}: ${x.r.type === 'in' ? 'yattı' : 'ödendi'} olarak kaydedildi (${fmtDate(date)})${z.noRate ? ' · kur eksik' : ''}`,
@@ -2342,7 +2381,7 @@ function txForm(init, opts = {}) {
         dateWarn();
         const d = $('#fDate', el).value;
         const box = $('#fConfirmed', el);
-        if (d > todayISO(curProp())) {
+        if (d > todayISO(curProp()) && !(t.early && d === t.date)) {
           box.checked = false;
           box.disabled = true;
           $('#fConfInfo', el).textContent = L(
@@ -2576,7 +2615,7 @@ function txForm(init, opts = {}) {
         const desc = $('#fDesc', el).value.trim();
         const amount = evalAmount($('#fAmt', el).value);
         const rateIn = parseAmount($('#fRate', el).value);
-        const pending = date > todayISO(p) || !$('#fConfirmed', el).checked;
+        const pending = (date > todayISO(p) && !(t.early && date === t.date)) || !$('#fConfirmed', el).checked;
         if (!date) return toast('Tarih gerekli');
         if (!desc) return toast('Açıklama gerekli');
         if (!Number.isFinite(amount) || amount <= 0) return toast('Meblağ pozitif bir sayı olmalı');
@@ -3308,7 +3347,7 @@ function recApplyForm(rec, linked) {
             desc: rec.desc,
             amount: recAmount(rec, t.recurPeriod),
             date,
-            pending: date > today ? true : !!t.pending,
+            pending: date > today && !(t.early && date === t.date) ? true : !!t.pending,
             monthOnly: false,
             ...(dateChanged && !isManualRate(t)
               ? { rate: null, rateEst: false, rateSource: '', rateDate: '' }
@@ -3957,7 +3996,7 @@ function viewAyar() {
       </select></label>
     </div>
     <div class="section-title">${L('Enflasyon ve kur', 'Inflation and rates')}</div>
-    <div class="card" id="extraCard">${inflCardHTML()}</div>
+    <div class="card"><p class="small muted" style="margin-top:0">${L('Kaynak seçimi, tahminler ve aylık tablo artık Yatırım › Enflasyon’da.', 'Sources, forecasts and the monthly table are now under Investment › Inflation.')}</p><button type="button" class="btn block" id="aInfl" ${D.props.length ? '' : 'disabled'}>${L('Enflasyon ekranını aç', 'Open the inflation screen')}</button></div>
     <div class="section-title">Google hatırlatmaları</div>
     <div class="card" id="grCard">${googleCardHTML()}</div>
     <div class="section-title">Köprü ve kurlar</div>
@@ -4009,12 +4048,7 @@ function viewAyar() {
   $('#aLang').onchange = event => I18N.setLang(event.target.value);
   bindPcloudCard();
   bindGoogleCard();
-  bindInflCard();
-  invPrepare().then(() => {
-    if (S.view !== 'ayar' || !$('#extraCard') || $('#extraCard').contains(document.activeElement)) return;
-    $('#extraCard').innerHTML = inflCardHTML();
-    bindInflCard();
-  });
+  $('#aInfl').onclick = () => openInflation();
 
   $('#aRateSave').onclick = async () => {
     const v = $('#aRateEp').value.trim().replace(/\/+$/, '');
@@ -4431,6 +4465,7 @@ async function migrateData() {
       typeof t.date === 'string' &&
       t.date > today &&
       !t.pending &&
+      !t.early &&
       !isPeriodLocked(t.propertyId, t.date)
     )
       pend.push({ ...t, pending: true, updatedAt: Date.now() });
@@ -5581,6 +5616,7 @@ async function init() {
       (b.onclick = () => {
         if (!leaveLeaseForm()) return;
         S.sorting = false;
+        S.invTab = 'evler';
         if (!Nav.tab(b.dataset.view)) return; // popstate tamamlar
         render();
         window.scrollTo(0, 0);

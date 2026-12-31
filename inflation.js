@@ -5,7 +5,7 @@
    Seçimler ve elle girilenler pCloud'da _veri/enflasyon.json dosyasında eşitlenir. */
 'use strict';
 const INFL_FEED = 'https://raw.githubusercontent.com/mertbakir/inflation-data/master/data/inflation.json';
-/* Tahminlerin hazır değerleri; Ayarlar'dan elle değiştirilebilir. on: hedef gün, asof: ne zaman yayımlandı */
+/* Tahminlerin hazır değerleri; Yatırım › Enflasyon'dan elle değiştirilebilir. on: hedef gün, asof: ne zaman yayımlandı */
 const INFL_NEXT = {
   survey: { m12: 24.11, m24: 18.58, y5: 12.32, asof: '2026-12' },
   fed: { m12: 2.4, m24: 2.2, y5: 2.0, asof: '2026-12' },
@@ -46,6 +46,15 @@ const INFL_SRC = {
         cover: 'Şubat 2024’ten beri; öncesini elle girebilirsin|Since February 2024; earlier months can be typed in',
         how: 'GitHub’daki açık derleme|Public GitHub collection',
         weak: 'Türkiye geneli değildir|Not nationwide',
+      },
+      kktc: {
+        name: 'KKTC|N. Cyprus',
+        url: 'https://istatistik.gov.ct.tr',
+        who: 'KKTC İstatistik Kurumu, resmi|Statistical Institute of Northern Cyprus, official',
+        what: 'Kuzey Kıbrıs’taki tüketici fiyatları, TL ile|Consumer prices in Northern Cyprus, in lira',
+        cover: 'Burada 2005’ten beri|Here since 2005',
+        how: 'Kurumun aylık Excel arşivi, ayda iki kez toplanır; gelmezse uygulamadaki tablo|The institute’s monthly Excel archive, collected twice a month; otherwise the built-in table',
+        weak: 'Türkiye’nin değil, küçük ve ithalata bağlı bir ekonominin fiyatlarıdır|Prices of a small, import-dependent economy, not of Türkiye',
       },
       web: {
         name: 'Web TÜFE',
@@ -498,7 +507,7 @@ const Infl = {
   },
 };
 
-/* ---------- Ayarlar kartı ---------- */
+/* ---------- Kaynak kartı (Yatırım › Enflasyon'un altında; ekran inflation-view.js'te) ---------- */
 const pctTxt = (v, d = 2) => (v == null || !Number.isFinite(v) ? '—' : '%' + v.toLocaleString(I18N.lang === 'en' ? 'en-AU' : 'tr-TR', { maximumFractionDigits: d }));
 /** Kaynağın durumu: {c: ok|old|bad, text} */
 function inflStatus(cur, group, id) {
@@ -555,14 +564,12 @@ function inflCardHTML() {
   if (!Infl.st) return `<p class="muted">${L('Yükleniyor…', 'Loading…')}</p>`;
   const cur = INFL_UI.cur,
     f = Infl.feed || {},
-    tabs = `<div class="seg inf-tabs">${['TRY', 'USD', 'AUD', 'XAU'].map(c => `<button type="button" data-incur="${c}" class="${c === cur ? 'on' : ''}">${c === 'XAU' ? L('Altın', 'Gold') : c}</button>`).join('')}</div>`;
-  if (cur === 'XAU') return tabs + goldCardHTML();
+    n = Infl.ids(cur, 'past').length;
+  if (cur === 'XAU') return goldCardHTML();
   const src = INFL_SRC[cur],
     rows = g => Object.keys(src[g] || {}).map(id => inflRowHTML(cur, g, id)).join(''),
-    n = Infl.ids(cur, 'past').length,
     spot = invRates?.r ? invRates.r.USD / invRates.r.TRY : null;
-  return `${tabs}
-    <h4>${L('Geçmiş enflasyon', 'Past inflation')}</h4><p class="small muted">${L('Amortismanda "Enflasyonu dikkate al" açıkken kullanılır. Birden fazla kutu seçersen ortalaması alınır.', 'Used on the payback screen when inflation is on. Several boxes are averaged.')}</p>
+  return `<h4>${L('Geçmiş enflasyon', 'Past inflation')}</h4><p class="small muted">${L('Amortismanda "Enflasyonu dikkate al" açıkken kullanılır. Birden fazla kutu seçersen ortalaması alınır.', 'Used on the payback screen when inflation is on. Several boxes are averaged.')}</p>
     ${rows('past')}
     ${ms(`${n > 1 ? 'Seçililerin ortalaması' : 'Hesapta kullanılan'} · son 12 ay|${n > 1 ? 'Average of selected' : 'Used'} · last 12 months`, pctTxt(Infl.mean(cur, 1)))}${ms('Son 5 yıl, yıllık ortalama|Last 5 years, yearly average', pctTxt(Infl.mean(cur, 5)))}
     ${cur === 'TRY' ? `${!n ? `<p class="small late">${L('Hiç kutu seçili değil; TÜİK kullanılıyor.', 'Nothing selected; TurkStat is used.')}</p>` : ''}<p class="small muted">${L('Seçili kaynakta olmayan aylar TÜİK ile doldurulur (ENAG’da 2020 öncesi).', 'Months a selected source lacks are filled with TurkStat (before 2020 for ENAG).')}</p>` : ''}
@@ -585,13 +592,7 @@ function inflCardHTML() {
 function bindInflCard() {
   const box = $('#extraCard');
   if (!box || !Infl.st) return;
-  const redraw = () => {
-    const y = window.scrollY;
-    box.innerHTML = inflCardHTML();
-    bindInflCard();
-    window.scrollTo(0, y);
-  };
-  $$('[data-incur]', box).forEach(b => (b.onclick = () => ((INFL_UI.cur = b.dataset.incur), (INFL_UI.open = ''), redraw())));
+  const redraw = inflRedraw; // kaynak değişince üstteki grafikler de değişir
   if (INFL_UI.cur === 'XAU') return bindGoldCard(box, redraw);
   $$('[data-inon]', box).forEach(b => (b.onchange = async () => (await Infl.setOn(...b.dataset.inon.split('|'), b.checked), redraw())));
   $$('[data-inopen]', box).forEach(b => (b.onclick = () => ((INFL_UI.open = INFL_UI.open === b.dataset.inopen ? '' : b.dataset.inopen), redraw())));

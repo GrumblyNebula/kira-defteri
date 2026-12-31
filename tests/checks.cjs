@@ -83,8 +83,7 @@ module.exports=async({p,demo,errors})=>{
  await to('kayit','p3');await click('#propAddEntry');await see('#fAmt');
  await p.fill('#fDesc','Fixture transaction');await p.fill('#fAmt','1,234.56');await p.fill('#fDate','2026-04-03');await click('#fSave');
  await p.waitForFunction(()=>D.tx.some(t=>t.desc==='Fixture transaction'&&t.amount===1234.56),null,{timeout:4500});check(true,'Saved transaction from UI');
- await to('amort','p3');await see('#invBody .plot-area');
- await click('#invBody .plot-table-btn');check(await p.locator('#invBody .plot-scroll tbody tr').count()>20,'Cumulative timeline');
+ await to('amort','p3');await see('#invBody svg');check(await p.evaluate(()=>[...document.querySelectorAll('#invBody svg')].some(x=>x.querySelectorAll('path,polyline').length>1&&x.clientWidth>200)),'Cumulative lines');
  await click('#amMode [data-am=years]');await see('#invBody .plot-area');check(await p.locator('#invBody .plot-pair').count()>=5,'Annual bars');
  await p.evaluate(()=>store('amView','all'));
  await to('value','p3');await see('.val-data');await p.locator('.val-plot svg').press('Home');check(await p.locator('.val-plot svg').getAttribute('aria-valuenow')==='1','Value keyboard');

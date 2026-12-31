@@ -277,7 +277,8 @@ function rentForm(p, c, k) {
           date = mv('rsDate'),
           note = mode === 'full' ? '' : mv('rsNote').trim();
         if (!isoOK(date)) throw Error(L('Tarihi seç.', 'Pick the date.'));
-        if (date > today) throw Error(L('İleri tarih olamaz.', 'The date cannot be in the future.'));
+        // Vadesinden önce onaylanıp vade tarihiyle işlenen kira kendi tarihini korur
+        if (date > today && !(main?.early && date === main.date)) throw Error(L('İleri tarih olamaz.', 'The date cannot be in the future.'));
         if (mode === 'part' && !(got() > 0 && got() < expect)) throw Error(L('Yatan tutar 0 ile kira arasında olmalı.', 'The amount must be between 0 and the rent.'));
         if (mode !== 'full') {
           if (splits.some(s => !(s.amount > 0))) throw Error(L('Her sebebin tutarını yaz.', 'Enter an amount for every reason.'));

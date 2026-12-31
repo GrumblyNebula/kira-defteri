@@ -4088,19 +4088,19 @@ body.tl-open {
   width: 16px;
   height: 0;
   margin-right: 5px;
-  border-top: 3px solid #257de0;
+  border-top: 3px solid var(--flow);
   vertical-align: middle;
 }
 .pj-legend i.dash {
-  border-top: 2px dashed #9aa3ad;
+  border-top: 2px dashed var(--muted);
 }
 .pj-legend i.past {
-  border-top-color: #9aa3ad;
+  border-top-color: var(--muted);
 }
 .pj-legend i.band {
   height: 10px;
   border: 0;
-  background: rgba(37, 125, 224, 0.2);
+  background: color-mix(in srgb, var(--flow) 22%, transparent);
 }
 .pj-res {
   display: grid;
@@ -4212,10 +4212,6 @@ body.tl-open {
 .pj-frange {
   flex: 0 0 34px;
   touch-action: none;
-}
-.seg.inf-tabs:not(.small-seg) {
-  grid-template-columns: repeat(4, 1fr);
-  margin-bottom: 10px;
 }
 .pj-auto input {
   width: 20px;
@@ -4429,9 +4425,6 @@ body.tl-open {
 }
 .yr-line b {
   text-align: right;
-}
-.pj-legend i.ri-rent {
-  border-top-color: #f47230;
 }
 .tl-stay rect {
   fill: color-mix(in srgb, var(--muted) 34%, var(--card));
@@ -4845,6 +4838,8 @@ body.help-open {
   position: relative;
   display: flex;
   overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
@@ -4966,3 +4961,135 @@ body.help-open {
 .loan-ends small { color: var(--muted); }
 .loan-ends .btn { align-self: flex-start; }
 #depInstRows em { font-style: normal; font-weight: 500; }
+
+/* Vadesi gelmemiş kayıt penceresi */
+.early-opts {
+  display: grid;
+  gap: 8px;
+}
+.early-opt {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  text-align: left;
+}
+.early-opt small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* Ortak çizgi grafik */
+.lc-read {
+  display: grid;
+  gap: 4px;
+  min-height: 48px;
+  align-content: start;
+}
+.lc-when {
+  font-size: 13px;
+  color: var(--muted);
+}
+.lc-vals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  font-size: 14px;
+}
+.lc-vals b {
+  font-variant-numeric: tabular-nums;
+}
+.lc-vals i {
+  display: inline-block;
+  width: 16px;
+  margin-right: 5px;
+  border-top: 3px solid var(--c);
+  vertical-align: middle;
+}
+.lc-vals i.dash {
+  border-top-style: dashed;
+}
+.lc-plot {
+  margin: 8px 0 2px;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lc-plot svg {
+  display: block;
+}
+.lc-name {
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 4px;
+}
+.lc-table summary {
+  min-height: 36px;
+  padding: 8px 0;
+  font-size: 13px;
+  color: var(--brand);
+  cursor: pointer;
+}
+.lc-table > div {
+  max-height: 320px;
+  overflow: auto;
+}
+.lc-table .num {
+  white-space: nowrap;
+}
+.ri-cost {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.ri-cost > div {
+  display: grid;
+  gap: 2px;
+  padding-left: 10px;
+  border-left: 4px solid var(--c);
+  font-size: 13px;
+  color: var(--muted);
+}
+.ri-cost b {
+  font-size: 20px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.chart-head {
+  display: flex;
+  margin-bottom: 10px;
+  align-items: center;
+  gap: 8px;
+}
+.chart-head h3 {
+  margin: 0;
+}
+.inf-range {
+  margin: 10px 0;
+}
+.inf-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.inf-tiles div {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  font-size: 12px;
+  color: var(--muted);
+}
+.inf-tiles b {
+  font-size: 21px;
+  color: var(--ink);
+}
+.inf-then {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0;
+}
+.inf-then > b {
+  font-size: 22px;
+}

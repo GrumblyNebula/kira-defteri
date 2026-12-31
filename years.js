@@ -254,7 +254,7 @@ function rentInstead(p, ret) {
           const z = d <= a.date ? 1 : Market.sourceGrowth(p, f, a.date, d);
           return s + f.amount * fundScale * (z ?? Math.pow(1 + ret / 100, (k - m0) / 12));
         }, 0);
-      pts.push({ k: mKey(k), own: v - (k === m0 ? loan0 : q), rent: F + g, value: v, debt: k === m0 ? loan0 : q });
+      pts.push({ k: mKey(k), own: v - (k === m0 ? loan0 : q), rent: F + g, spent: down + costs + paySum, value: v, debt: k === m0 ? loan0 : q });
     };
   push(m0);
   for (let k = m0 + 1; k <= m1; k++) {
@@ -266,24 +266,36 @@ function rentInstead(p, ret) {
     F = F * (1 + rm) + own - r.v;
     push(k);
   }
+  // Net maliyet. Ev: ödenen her şey − evdeki pay (değer − borç). Kira: ödenen kira − yatırımın kazancı.
+  // İkisinde de cepten çıkan para aynıdır, o yüzden fark servet farkının tersidir
+  for (const x of pts) Object.assign(x, { costOwn: x.spent - x.own, costRent: x.spent - x.rent });
   const z = pts.at(-1);
-  return { pts, own: z.own, rent: z.rent, diff: z.own - z.rent, rentNow: Market.rent(p, today, A).v, down, costs, rentSum, paySum, opexSum, months: m1 - m0, est, funds: funds.length > 0, gapMonths, noOpex: !opexSum, noFund: funds.some(f => Market.sourceGrowth(p, f, a.date, today) === null), noValue: !vA.some(x => x.src === 'value'), noLoan: a.financed && !loans.length, value: z.value, debt: z.debt };
+  return { costOwn: z.costOwn, costRent: z.costRent, gain: z.rent - (down + costs + paySum - rentSum), pts, own: z.own, rent: z.rent, diff: z.own - z.rent, rentNow: Market.rent(p, today, A).v, down, costs, rentSum, paySum, opexSum, months: m1 - m0, est, funds: funds.length > 0, gapMonths, noOpex: !opexSum, noFund: funds.some(f => Market.sourceGrowth(p, f, a.date, today) === null), noValue: !vA.some(x => x.src === 'value'), noLoan: a.financed && !loans.length, value: z.value, debt: z.debt };
 }
-function rentInsteadSVG(z, W = 340, H = 170) {
-  const pl = 6,
-    pr = 10,
-    pt = 14,
-    pb = 22,
-    n = z.pts.length - 1 || 1,
-    all = z.pts.flatMap(x => [x.own, x.rent]),
-    hi = Math.max(...all, 1),
-    lo = Math.min(...all, 0),
-    X = i => pl + ((W - pl - pr) * i) / n,
-    Y = v => pt + ((H - pt - pb) * (hi - v)) / (hi - lo || 1),
-    st = Math.max(1, Math.floor(n / 120)),
-    line = (k, c) => `<polyline points="${z.pts.map((x, i) => [i, x[k]]).filter(([i]) => i % st === 0 || i === n).map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round"/><circle cx="${X(n)}" cy="${Y(z.pts[n][k])}" r="5" fill="${c}" stroke="var(--card)" stroke-width="2"/>`;
-  return `<svg class="pj-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${L('Ev yolu ve kira yolu', 'Owning and renting paths')}">${pjYears(z.pts[0].k, n, X, H, pb)}<line x1="${pl}" x2="${W - pr}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" opacity=".25"/>${line('rent', PJ_C.bad)}${line('own', PJ_C.now)}</svg>`;
+const RI_C = { own: 'var(--flow)', rent: 'var(--cost)' }; // çizgi renkleri hep aynı, kim kârlı olursa olsun
+function rentInsteadChart(p, box, z) {
+  const m = v => mkMoney0(v, p.currency);
+  lineChart(box, {
+    label: L('Ev almanın ve kirada olmanın net maliyeti', 'Net cost of buying and of renting'),
+    from: mIdx(z.pts[0].k),
+    series: [
+      { name: L('Kirada olmak', 'Renting'), color: RI_C.rent, vals: z.pts.map(x => x.costRent), w: 3, end: true },
+      { name: L('Ev almak', 'Buying'), color: RI_C.own, vals: z.pts.map(x => x.costOwn), w: 3, end: true },
+    ],
+    fmt: m,
+    short: v => pjShort(v, p.currency),
+    extra: i => {
+      const d = riDiff(z.pts[i]);
+      return `${L('Fark', 'Difference')} ${m(Math.abs(d))} · ${riWinner(d)}`;
+    },
+  });
 }
+/** Yuvarlama eksi sayılarda da düzgün */
+const mkMoney0 = (v, cur) => (v < 0 ? '−' : '') + mkMoney(Math.abs(v), cur);
+/** Ekranda yazan iki yuvarlak rakamın farkı (artı: ev daha pahalıya gelmiş) */
+const riDiff = x => Math.sign(x.costOwn) * mkRound(Math.abs(x.costOwn)) - Math.sign(x.costRent) * mkRound(Math.abs(x.costRent));
+/** d: ev maliyeti − kira maliyeti */
+const riWinner = d => (d > 0 ? L('kirada olmak kârlı', 'renting is better') : L('ev almak kârlı', 'buying is better'));
 /** Mortgage sayfasındaki kart; yalnız kendi evimizde */
 async function rentInsteadCard(p, box) {
   if (!box || useOf(p) !== 'own') return;
@@ -297,12 +309,13 @@ async function rentInsteadCard(p, box) {
     draw = ret => {
       const z = rentInstead(p, ret);
       if (z.why) {
-        box.innerHTML = `<section class="card pj"><h3>${title}</h3><p class="small muted">${L('Bu evi almayıp benzerini kiralasaydın bugün hangisinde daha zengin olurdun?', 'Had you rented a similar home instead, which way would you be better off today?')}</p><p class="small">${z.why === 'cost' ? L('Önce alış bedeli, tarihi ve peşinat gerekli.', 'The purchase price, date and deposit are needed first.') : L('Önce benzer evlerin kirası gerekli (Değer sayfası).', 'The rent of similar homes is needed first (Value page).')}</p><button type="button" class="btn small" id="riGo">${z.why === 'cost' ? L('Alış bilgileri', 'Purchase details') : L('Benzer evlerin kirası', 'Similar rents')}</button></section>`;
+        box.innerHTML = `<section class="card pj"><div class="chart-head"><h3>${title}</h3>${Insights.help('kirada')}</div><p class="small muted">${L('Bu evi almak mı, benzerini kiralamak mı sana daha ucuza geldi?', 'Has buying this home or renting a similar one cost you less?')}</p><p class="small">${z.why === 'cost' ? L('Önce alış bedeli, tarihi ve peşinat gerekli.', 'The purchase price, date and deposit are needed first.') : L('Önce benzer evlerin kirası gerekli (Değer sayfası).', 'The rent of similar homes is needed first (Value page).')}</p><button type="button" class="btn small" id="riGo">${z.why === 'cost' ? L('Alış bilgileri', 'Purchase details') : L('Benzer evlerin kirası', 'Similar rents')}</button></section>`;
         $('#riGo', box).onclick = () => (z.why === 'cost' ? purchaseForm(p) : compsForm(p));
         return;
       }
-      const win = z.diff >= 0,
-        near = Math.abs(z.diff) < Math.max(1, Math.abs(z.own)) * 0.03,
+      const d = riDiff(z),
+        m = v => mkMoney0(v, p.currency),
+        near = Math.abs(d) < Math.max(1, Math.abs(z.own)) * 0.03,
         notes = [
           z.noValue ? L('Eve değer girilmemiş; değer alış bedelinden endeksle yürütüldü.', 'No valuation entered; the value is carried from the purchase price by index.') : '',
           z.noLoan ? L('Kredili alım seçili ama kredi girilmemiş; ödemeler eksik.', 'Bought with a loan but no loan is entered; payments are missing.') : '',
@@ -311,15 +324,21 @@ async function rentInsteadCard(p, box) {
           z.noFund ? L('Peşinat kaynağının geçmiş fiyatı alınamadı; onun yerine aşağıdaki getiri kullanıldı.', 'Past prices for the deposit source are missing; the return below is used instead.') : '',
           z.est ? L('Kiranın geçmişi kısmen ülke geneli endeksle tahmin edildi.', 'Part of the rent history uses a nationwide index.') : '',
         ].filter(Boolean);
-      $('#riOut', box).innerHTML = `<div class="pj-chart">${rentInsteadSVG(z, Math.max(280, box.clientWidth - 32 || 340))}</div><div class="pj-legend small muted"><span><i></i>${L('Ev yolu', 'Owning')}</span><span><i class="ri-rent"></i>${L('Kira yolu', 'Renting')}</span></div>
-        <div class="pj-res"><b>${near ? L('Bugün ikisi hemen hemen aynı', 'About the same today') : win ? L(`Ev almak bugün ${mkMoney(z.diff, p.currency)} önde`, `Buying is ${mkMoney(z.diff, p.currency)} ahead today`) : L(`Kirada kalmak bugün ${mkMoney(-z.diff, p.currency)} önde olurdu`, `Renting would be ${mkMoney(-z.diff, p.currency)} ahead today`)}</b></div>
-        ${ms('Ev yolu: değer − borç|Owning: value − debt', `${mkMoney(z.value, p.currency)} − ${mkMoney(z.debt, p.currency)} = ${mkMoney(z.own, p.currency)}`)}${ms('Kira yolu: birikmiş yatırım|Renting: invested savings', mkMoney(z.rent, p.currency))}
-        <details class="more"><summary>${L('Nasıl hesaplandı', 'How it is worked out')}</summary>${ms('Peşinat ve alış masrafı|Deposit and purchase costs', `${mkMoney(z.down, p.currency)} + ${mkMoney(z.costs, p.currency)}`)}${ms('Bugüne kadar eve ödenen|Paid on the home so far', mkMoney(z.paySum, p.currency))}${ms('Ödenecek kira|Rent you would have paid', mkMoney(z.rentSum, p.currency))}${ms('Benzer evin bugünkü kirası|Similar rent today', rentText(p, z.rentNow))}<p class="small muted">${L('Kira yolunda peşinat ve masraf yatırımda kalır; her ay eve ödenenle kira arasındaki fark da eklenir (kira daha pahalıysa düşülür). Faturalar ve eşya iki yolda da aynı olduğu için sayılmaz. Offset’teki para iki tarafa da eklenmedi. Vergi ve satış masrafı yok.', 'On the renting path the deposit and costs stay invested, and the monthly gap between owning and renting is added (or taken off when rent is higher). Bills and furniture are the same either way and left out. Offset savings are not added to either side. No tax or selling costs.')}</p></details>
+      const tile = (k, l, v) => `<div style="--c:${RI_C[k]}"><span>${l}</span><b>${m(v)}</b></div>`;
+      $('#riOut', box).innerHTML = `<p class="small muted">${L('Bugüne kadarki net maliyet', 'Net cost so far')} · ${esc(monthLabel(z.pts[0].k))} – ${L('bugün', 'today')}</p>
+        <div class="ri-cost">${tile('rent', L('Kirada olmak', 'Renting'), z.costRent)}${tile('own', L('Ev almak', 'Buying'), z.costOwn)}</div><div id="riChart"></div>
+        <div class="pj-res"><b>${near ? L('Bugün ikisi hemen hemen aynı', 'About the same today') : d > 0 ? L(`Kirada olmak ${m(d)} kârlı`, `Renting is ${m(d)} better`) : L(`Ev almak ${m(-d)} kârlı`, `Buying is ${m(-d)} better`)}</b>${near ? `<span class="muted">${L('Fark', 'Difference')} ${m(Math.abs(d))}</span>` : ''}</div>
+        ${z.costOwn < 0 || z.costRent < 0 ? `<p class="small muted">${L('Eksi maliyet, o yolun para kazandırdığı anlamına gelir.', 'A negative cost means that path made money.')}</p>` : ''}
+        <details class="more"><summary>${L('Nasıl hesaplandı', 'How it is worked out')}</summary>
+        <h4>${L('Ev almak', 'Buying')}</h4>${ms('Peşinat ve alış masrafı|Deposit and purchase costs', `${m(z.down)} + ${m(z.costs)}`)}${ms('Bugüne kadar eve ödenen|Paid on the home so far', m(z.paySum))}${ms('Evdeki payın (değer − borç)|Your share of the home (value − debt)', `− (${m(z.value)} − ${m(z.debt)})`)}${ms('Net maliyet|Net cost', m(z.costOwn))}
+        <h4>${L('Kirada olmak', 'Renting')}</h4>${ms('Ödeyeceğin kira|Rent you would have paid', m(z.rentSum))}${ms('Eve gitmeyen paranın kazancı|Return on the money not spent on the home', z.gain < 0 ? `+ ${m(-z.gain)}` : `− ${m(z.gain)}`)}${ms('Net maliyet|Net cost', m(z.costRent))}${ms('Benzer evin bugünkü kirası|Similar rent today', rentText(p, z.rentNow))}
+        <p class="small muted">${L('Kira yolunda peşinat ve masraf yatırımda kalır; her ay eve ödenenle kira arasındaki fark da eklenir (kira daha pahalıysa düşülür). Faturalar ve eşya iki yolda da aynı olduğu için sayılmaz. Offset’teki para iki tarafa da eklenmedi. Vergi ve satış masrafı yok.', 'On the renting path the deposit and costs stay invested, and the monthly gap between owning and renting is added (or taken off when rent is higher). Bills and furniture are the same either way and left out. Offset savings are not added to either side. No tax or selling costs.')}</p></details>
         ${notes.map(n => `<p class="small late">⚠️ ${esc(n)}</p>`).join('')}`;
+      rentInsteadChart(p, $('#riChart', box), z);
     };
   const ret0 = store('riRet')?.[p.id] ?? { AUD: 5, USD: 5, TRY: 35 }[p.currency] ?? 5;
   if (rentInstead(p, ret0).why) return draw(ret0);
-  box.innerHTML = `<section class="card pj" id="riCard"><h3>${title}</h3><div id="riOut" aria-live="polite"></div>${pjSlider('ret', `${p.acq?.funds?.length ? L('Aylık farkın yatırım getirisi', 'Return on the monthly gap') : L('Paranın yatırım getirisi', 'Investment return')} <small>% ${L('yılda', 'a year')}</small>`, { min: 0, max: p.currency === 'TRY' ? 80 : 15, step: 0.25, value: ret0, txt: pjNum(ret0) })}<p class="small muted">${L('Getiri bir varsayımdır; sonucu en çok bu değiştirir. Peşinatın gerçek kaynağını Alış bilgilerinden girersen onunla hesaplanır.', 'The return is an assumption and moves the result most. Enter the real source of the deposit in Purchase details to use it instead.')}</p></section>`;
+  box.innerHTML = `<section class="card pj" id="riCard"><div class="chart-head"><h3>${title}</h3>${Insights.help('kirada')}</div><div id="riOut" aria-live="polite"></div>${pjSlider('ret', `${p.acq?.funds?.length ? L('Aylık farkın yatırım getirisi', 'Return on the monthly gap') : L('Paranın yatırım getirisi', 'Investment return')} <small>% ${L('yılda', 'a year')}</small>`, { min: 0, max: p.currency === 'TRY' ? 80 : 15, step: 0.25, value: ret0, txt: pjNum(ret0) })}<p class="small muted">${L('Getiri bir varsayımdır; sonucu en çok bu değiştirir. Peşinatın gerçek kaynağını Alış bilgilerinden girersen onunla hesaplanır.', 'The return is an assumption and moves the result most. Enter the real source of the deposit in Purchase details to use it instead.')}</p></section>`;
   draw(ret0);
   let raf = 0;
   const go = v => {

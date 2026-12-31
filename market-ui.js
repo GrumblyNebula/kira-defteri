@@ -462,7 +462,7 @@ function readFunds(root) {
       return x;
     });
 }
-/** Ayarlar › Enflasyon ve kur altındaki durum satırı */
+/** Yatırım › Enflasyon'un altındaki durum satırı */
 function marketStatusHTML() {
   const f = Market.feed || {},
     n = Object.keys(f.rent || {}).length;

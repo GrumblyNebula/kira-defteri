@@ -22,7 +22,7 @@ const Help = (() => {
     T(
       'flows',
       'Yatırım grafikleri|Investment charts',
-      'Birikimli grafik ilk kayıttan seçtiğin aya kadar toplamları, yıllık sütunlar yalnız o yılın hareketini gösterir.|Cumulative lines show totals from the first entry to your chosen month. Yearly bars show activity in that year alone.',
+      'Birikimli grafik ilk kayıttan seçtiğin aya kadar toplamları, yıllık sütunlar yalnız o yılın hareketini gösterir. Birikimli grafikteki noktalı çizgi başa baş yolunu, işaretler kalan borcu ve bugünkü değeri gösterir.|Cumulative lines show totals from the first entry to your chosen month. Yearly bars show activity in that year alone. On the cumulative chart the dotted line is the way to break-even and the markers are the debt left and today’s value.',
       'Harcamalara alış ve taksitler dahildir. Geçmiş vadeli onaysız taksitler plana göre sayılabilir. Kalan borç ve bugünkü değer, geçmiş nakit akışından ayrı tutulur. Net, gelen eksi harcanandır.|Spending includes the purchase and instalments. Past unconfirmed instalments may be assumed paid. Current debt and valuation are separate from historical cash flow. Net is receipts less spending.',
       'Alışta 100.000 $ ödediysen ve sonra 12.000 $ kira aldıysan, başka gider yoksa birikimli net −88.000 $ olur. Evin değeri bu farkı değiştirmez.|With a $100,000 purchase, $12,000 rent and no other spending, cumulative net is −$88,000. The home value does not affect that figure.',
     ),
@@ -44,7 +44,7 @@ const Help = (() => {
       'ev',
       'Evin sayfası|A home’s page',
       'Bir evin ay ay gelir ve giderleri. Üstteki düğmeler o evin sözleşmelerine, kredisine, değerine ve belgelerine gider.|One home’s income and expenses, month by month. The buttons on top lead to its leases, loan, value and documents.',
-      'Yanında boş kutu olan satır onay bekler; para geçince işaretle, o günün tarihi ve kuruyla kaydolur. Kira ve tekrarlayan giderler kendiliğinden listelenir, elle girmen gerekmez.|A row with an empty box is waiting; tick it when the money moves and it is saved with that day’s date and rate. Rent and recurring costs list themselves.',
+      'Yanında boş kutu olan satır onay bekler; para geçince işaretle, o günün tarihi ve kuruyla kaydolur. Günü gelmemiş bir satırı işaretlersen bugüne mi vade gününe mi yazılacağı sorulur. Kira ve tekrarlayan giderler kendiliğinden listelenir, elle girmen gerekmez.|A row with an empty box is waiting; tick it when the money moves and it is saved with that day’s date and rate. Ticking a row before its due date asks whether to use today or the due date. Rent and recurring costs list themselves.',
       'Ayın 1’inde kira satırı "bekleyen" görünür. Yatınca kutuyu işaretlersin, toplam artar. Eksik yattıysa "Kısmen / yatmadı"ya dokunursun.|On the 1st the rent row shows as waiting. Tick it when it arrives. If it was short, tap “Partly / not paid”.',
     ),
     T(
@@ -118,6 +118,20 @@ const Help = (() => {
       'Deniz Evi %80, Dağ Evi %45: Deniz Evi harcanan paranın daha büyük kısmını geri getirmiş.|Deniz Evi 80%, Dağ Evi 45%: Deniz Evi has returned more of what was spent.',
     ),
     T(
+      'enflasyon',
+      'Enflasyon|Inflation',
+      'Paranın yıllar içinde ne kadar eridiği ve önümüzdeki yıllar için tahmin.|How much money has lost over the years, with a forecast for the next ones.',
+      'Kalın çizgi uygulamanın kullandığı enflasyondur; ince çizgiler öteki kaynaklardır, kesik çizgi tahmindir. Grafiğe dokununca o ayın rakamları üstte yazar. En alttaki kutulardan hangi kaynağa güveneceğini seçersin; birden fazla seçersen ortalaması alınır. Seçim bütün enflasyonlu hesapları değiştirir, kayıtlara dokunmaz.|The thick line is the inflation the app uses, thin lines are the other sources and the dashed line is a forecast. Tap the chart to read a month above it. Pick the sources you trust in the boxes at the bottom; several are averaged. The choice changes every inflation-adjusted figure, never your records.',
+      '100 ₺’lik alışveriş, yılda %50 artışla bir yıl sonra 150 ₺, iki yıl sonra 225 ₺ tutar.|A ₺100 basket rising 50% a year costs ₺150 after one year and ₺225 after two.',
+    ),
+    T(
+      'kirada',
+      'Kirada olsaydım|If I had rented',
+      'Oturduğun evi almanın ve benzerini kiralamanın bugüne kadarki net maliyeti. Alttaki çizgi daha ucuza gelen yoldur.|The net cost so far of buying your home and of renting a similar one. The lower line is the cheaper path.',
+      'Ev almak: peşinat, masraf, taksit ve giderlerin toplamından evdeki payın (değer eksi borç) düşülür. Kirada olmak: ödeyeceğin kiradan, eve gitmeyen paranın yatırımda kazanacağı düşülür. Soldaki sayılar tutar, alttakiler aydır. Grafiğe dokununca o ayın iki maliyeti ve farkı yazar.|Buying: deposit, costs, repayments and expenses, less your share of the home (value minus debt). Renting: the rent you would have paid, less what the money not spent on the home would have earned. Amounts run up the side and months along the bottom. Tap to see both costs and the gap for a month.',
+      'Eve 200.000 A$ ödedin, evdeki payın 150.000 A$: net maliyet 50.000 A$. Kirada 60.000 A$ kira ödeyip yatırımdan 25.000 A$ kazanırdın: 35.000 A$. Kirada olmak 15.000 A$ kârlı.|You paid A$200,000 and your share of the home is A$150,000: net cost A$50,000. Renting would have cost A$60,000 less A$25,000 earned: A$35,000. Renting is A$15,000 better.',
+    ),
+    T(
       'bilgiler',
       'Mülk bilgileri|Property details',
       'Evin adı, türü, konumu, oda sayısı ve alış bilgileri.|The home’s name, type, location, rooms and purchase details.',
@@ -155,14 +169,15 @@ const Help = (() => {
     T(
       'ayarlar',
       'Ayarlar, eşitleme ve yedek|Settings, sync and backup',
-      'pCloud bağlantısı, görünüm, enflasyon kaynakları, vergi mukimliği tarihi ve yedek.|pCloud, appearance, inflation sources, tax residency date and backup.',
-      'Cihazlar pCloud üzerinden eşitlenir; aynı kayıt iki yerde değişirse son yazılan kalır. Bu yüzden aynı evi iki cihazda aynı anda düzenleme. Yedeği içe aktarmak var olanın üstüne birleştirir, silmez. Enflasyonda işaretli kaynakların ortalaması kullanılır.|Devices sync through pCloud; if the same record changes in two places the later one wins, so avoid editing one home on two devices at once. Importing a backup merges, it does not erase. Inflation is the average of the ticked sources.',
+      'pCloud bağlantısı, görünüm, vergi mukimliği tarihi ve yedek.|pCloud, appearance, tax residency date and backup.',
+      'Cihazlar pCloud üzerinden eşitlenir; aynı kayıt iki yerde değişirse son yazılan kalır. Bu yüzden aynı evi iki cihazda aynı anda düzenleme. Yedeği içe aktarmak var olanın üstüne birleştirir, silmez. Enflasyon kaynakları Yatırım › Enflasyon’dadır.|Devices sync through pCloud; if the same record changes in two places the later one wins, so avoid editing one home on two devices at once. Importing a backup merges, it does not erase. Inflation sources are under Investment › Inflation.',
       'Telefonda bir gider girdin; bilgisayarda uygulamaya dönünce birkaç saniye içinde görünür.|Add an expense on the phone; it shows on the computer a few seconds after you return to the app there.',
     ),
   ];
   const VIEW = { ozet: 'ozet', tekrar: 'tekrar', ortak: 'ortak', lease: 'sozlesme', leaseform: 'sozlesme', tenants: 'kiraci', notlar: 'belge', yatirim: 'yatirim', mortgage: 'mortgage', hatirlat: 'hatirlatma', vergi: 'vergi', ayar: 'ayarlar' };
   const topicOf = () => {
     if (S.view === 'kayit') return S.propOpen ? 'ev' : 'kayitlar';
+    if (S.view === 'yatirim' && S.invTab === 'infl') return 'enflasyon';
     if (S.view === 'value') return $('#valTabs [data-vt="rent"].on') ? 'kiradeger' : 'evdeger';
     if (S.view === 'amort') return $('#amMode [data-am="years"].on') ? 'yillar' : 'amort';
     return VIEW[S.view];

@@ -13,6 +13,8 @@ import json
 import os
 import pathlib
 import re
+import ssl
+import struct
 import time
 import urllib.error
 import urllib.parse
@@ -148,6 +150,151 @@ def parse_monthly(text, minimum=40):
     if len(out) < minimum:
         raise ValueError(f'seri eksik ({len(out)} satır)')
     return out
+
+
+# ---------- KKTC İstatistik Kurumu ----------
+KKTC = 'https://istatistik.gov.ct.tr'
+KKTC_PAGE = KKTC + '/TEMEL-İSTATİSTİKLER/TÜKETİCİ-FİYAT-ENDEKSİ/Tablolar-MS-EXCEL'
+
+
+def xls_stream(raw):
+    """Eski .xls dosyası (OLE2 kabı) içinden çalışma kitabı akışı. Paket kurulmasın diye elle okunur"""
+    if raw[:8] != b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+        raise ValueError('xls dosyası değil')
+    size = 1 << struct.unpack_from('<H', raw, 30)[0]
+    nfat, first_dir = struct.unpack_from('<I', raw, 44)[0], struct.unpack_from('<I', raw, 48)[0]
+    if nfat > 109 or size not in (512, 4096):
+        raise ValueError('xls yapısı beklenenden farklı')
+    sector = lambda n: raw[size * (n + 1) : size * (n + 2)]
+    fat = [x for n in struct.unpack_from(f'<{nfat}I', raw, 76) for x in struct.unpack(f'<{size // 4}I', sector(n))]
+
+    def chain(n):
+        out, seen = [], set()
+        while n < 0xFFFFFFFA:
+            if n in seen or n >= len(fat):
+                raise ValueError('xls bozuk')
+            seen.add(n)
+            out.append(sector(n))
+            n = fat[n]
+        return b''.join(out)
+
+    folder = chain(first_dir)
+    for i in range(0, len(folder), 128):
+        e = folder[i : i + 128]
+        name = e[: max(0, struct.unpack_from('<H', e, 64)[0] - 2)].decode('utf-16-le', 'replace')
+        if name in ('Workbook', 'Book'):
+            return chain(struct.unpack_from('<I', e, 116)[0])[: struct.unpack_from('<I', e, 120)[0]]
+    raise ValueError('xls içinde çalışma kitabı yok')
+
+
+def xls_numbers(raw):
+    """{sayfa adı: {(satır, sütun): sayı}}; yalnız sayı hücreleri (BIFF8)"""
+    s, sheets, out = xls_stream(raw), [], {}
+
+    def records(at):
+        while at + 4 <= len(s):
+            kind, n = struct.unpack_from('<HH', s, at)
+            yield kind, s[at + 4 : at + 4 + n]
+            if kind == 0x0A:  # EOF
+                return
+            at += 4 + n
+
+    def rk(v):
+        x = float(struct.unpack('<i', struct.pack('<I', v))[0] >> 2) if v & 2 else struct.unpack('<d', struct.pack('<Q', (v & 0xFFFFFFFC) << 32))[0]
+        return x / 100 if v & 1 else x
+
+    for kind, d in records(0):
+        if kind == 0x85:  # BOUNDSHEET
+            sheets.append((struct.unpack_from('<I', d)[0], d[8:].decode('utf-16-le' if d[7] & 1 else 'latin-1', 'replace')))
+    for at, name in sheets:
+        cells = out[name.strip()] = {}
+        for kind, d in records(at):
+            if kind == 0x203:  # NUMBER
+                r, c, _, v = struct.unpack_from('<HHHd', d)
+                cells[r, c] = v
+            elif kind == 0x27E:  # RK
+                r, c, _, v = struct.unpack_from('<HHHI', d)
+                cells[r, c] = rk(v)
+            elif kind == 0xBD:  # MULRK
+                r, c = struct.unpack_from('<HH', d)
+                for i in range((len(d) - 6) // 6):
+                    cells[r, c + i] = rk(struct.unpack_from('<I', d, 6 + 6 * i)[0])
+            elif kind == 0x06 and d[12:14] != b'\xff\xff':  # FORMULA, sayı sonucu
+                r, c, _, v = struct.unpack_from('<HHHd', d)
+                cells[r, c] = v
+    return out
+
+
+def parse_kktc(raw):
+    """TÜFE arşivi: "Bir önceki aya göre" sayfası → aylık değişim. Yıllık sayfayla sağlaması yapılır"""
+
+    def table(cells):
+        for r in sorted({r for r, _ in cells}):
+            years = {c: int(v) for (q, c), v in cells.items() if q == r and v == int(v) and 1970 < v < 2100}
+            if len(years) >= 20:
+                return {f'{y}-{m + 1:02d}': cells[r + 1 + m, c] for c, y in years.items() for m in range(12) if (r + 1 + m, c) in cells}
+        raise ValueError('KKTC tablosu bulunamadı')
+
+    pages = {k.lower().replace('i̇', 'i'): v for k, v in xls_numbers(raw).items()}
+    pick = lambda start: table(next((v for k, v in pages.items() if k.startswith(start)), {}))
+    monthly, yearly = pick('bir önceki aya'), pick('bir önceki yılın aynı')
+    last = max(monthly)
+    chain = 1
+    for i in range(12):
+        chain *= 1 + monthly.get(key(idx(last) - i), 999) / 100
+    if abs((chain - 1) * 100 - yearly.get(last, 999)) > 0.5:
+        raise ValueError('KKTC aylık ve yıllık rakamları birbirini tutmuyor')
+    months = {k: round(v, 2) for k, v in sorted(monthly.items()) if k >= '2005-02' and ok_pct(v)}
+    if len(months) < 200 or len(months) != idx(last) - idx('2005-02') + 1:
+        raise ValueError(f'KKTC serisi eksik ({len(months)} ay)')
+    return {'months': months}
+
+
+def kktc_context():
+    """Site kendi ara sertifikasını göndermiyor. Zincir Let's Encrypt'in resmi sayfasından tamamlanır; doğrulama AÇIK kalır,
+    güven yine sistemdeki köklere dayanır (PARTIAL_CHAIN kapalı: ara sertifika tek başına yetmez)"""
+    ctx = ssl.create_default_context()
+    ctx.verify_flags &= ~getattr(ssl, 'VERIFY_X509_PARTIAL_CHAIN', 0)
+    got = 0
+    for name in ['root-yr-by-x1', 'root-ye-by-x2', 'int-yr1', 'int-yr2', 'int-yr3', 'int-ye1', 'int-ye2', 'int-ye3']:
+        try:
+            ctx.load_verify_locations(cadata=get(f'https://letsencrypt.org/certs/gen-y/{name}.pem'))
+            got += 1
+        except (OSError, ValueError):  # biri yoksa ötekiler yeter
+            continue
+    if not got:
+        raise ValueError('ara sertifikalar alınamadı')
+    return ctx
+
+
+def kktc_get(url, box={}):
+    """Önce olağan yoldan; yalnız sertifika zinciri eksikse tamamlanmış zincirle"""
+    url = urllib.parse.quote(url, safe=':/%?=&')
+    req = urllib.request.Request(url, headers={'User-Agent': 'mulk-defteri-veri/1.0 (+github actions)', 'Accept': '*/*'})
+    try:
+        with urllib.request.urlopen(req, timeout=40, context=box.get('ctx')) as r:
+            return r.read()
+    except urllib.error.URLError as e:
+        if box.get('ctx') or not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+    box['ctx'] = kktc_context()
+    with urllib.request.urlopen(req, timeout=40, context=box['ctx']) as r:
+        return r.read()
+
+
+def kktc_link(html):
+    """Arşiv dosyasının adı her ay değişir; sayfadaki bağlantıdan bulunur"""
+    m = re.search(r'href="([^"]*/TUFE_ARSIV_YUZDE[^"]*\.xls)"', html, re.I)
+    if not m:
+        raise ValueError('KKTC arşiv bağlantısı bulunamadı')
+    url = urllib.parse.urljoin(KKTC + '/', m.group(1).replace('&amp;', '&'))
+    if not url.startswith(KKTC + '/'):
+        raise ValueError('KKTC arşiv bağlantısı başka siteye gidiyor')
+    return url
+
+
+def kktc(fetch=kktc_get):
+    return parse_kktc(fetch(kktc_link(fetch(KKTC_PAGE).decode('utf-8', 'replace'))))
 
 
 REGIONS = ['TR', 'TR10', 'TR21', 'TR22', 'TR31', 'TR32', 'TR33', 'TR41', 'TR42', 'TR51', 'TR52', 'TR61', 'TR62', 'TR63', 'TR7', 'TR8', 'TR9', 'TRA', 'TRB', 'TRC']
@@ -489,6 +636,7 @@ def main():
         series['web'] = {'months': dict(sorted({**series.get('web', {}).get('months', {}), **got}.items()))}
 
     step('web', web)
+    step('KKTC TÜFE', lambda: series.update(kktc=kktc()))
     for c, sid in {'TR': 'QTRN628BIS', 'US': 'QUSN628BIS', 'AU': 'QAUN628BIS'}.items():
         step('ev fiyatı ' + c, lambda c=c, sid=sid: hpi.update({c: parse_fred(get(f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}'))}))
     step('imf', lambda: imf.update(parse_imf(get('https://www.imf.org/external/datamapper/api/v1/PCPIPCH/TUR/USA/AUS'), now.year)))
