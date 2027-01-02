@@ -3,7 +3,8 @@
 'use strict';
 I18N.add({
   // Genel
-  'Mülk Defteri': 'Property Ledger',
+  'Varlık Defteri': 'Asset Ledger',
+  'Mülk Defteri': 'Property Ledger', // pCloud klasörünün adı
   'Kira Defteri': 'Property Ledger',
   Özet: 'Summary',
   Kayıtlar: 'Records',
@@ -61,7 +62,7 @@ I18N.add({
   TÜRKİYE: 'TÜRKİYE',
   AMERİKA: 'USA',
   TL: 'TRY',
-  'Mülk Defteri v{0}': 'Property Ledger v{0}',
+  'Varlık Defteri v{0}': 'Asset Ledger v{0}',
   'Uygulama başlatılamadı: {0}': 'App could not start: {0}',
   'Hoş geldin 👋': 'Welcome 👋',
   'Başlamak için ya hazırladığımız': 'To get started, either import the',
@@ -308,7 +309,7 @@ I18N.add({
   'Eski Excel defterini içe aktar': 'Import old Excel ledger',
   'İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.':
     'Importing merges: if the same record exists, the newer one wins.',
-  'Bu dosya Mülk Defteri yedeği değil': 'This file is not a Property Ledger backup',
+  'Bu dosya Varlık Defteri yedeği değil': 'This file is not an Asset Ledger backup',
   'İçe aktarılamadı: {0}': 'Import failed: {0}',
   '{0} kayıt içe aktarıldı.': '{0} records imported.',
   '{0} kayıt içe aktarıldı': '{0} records imported',

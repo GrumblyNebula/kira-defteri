@@ -1,9 +1,9 @@
-/* Mülk Defteri — çekirdek uygulama + pCloud eşitleme.
+/* Varlık Defteri — çekirdek uygulama + pCloud eşitleme.
    Veri cihazda IndexedDB'de durur. Her kayıtta updatedAt + deleted alanı var:
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.51.0';
+const APP_VERSION = '0.51.1';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -1147,7 +1147,7 @@ function viewWelcome() {
     <div class="row"><button class="btn primary" id="wAdd">${L('Mülk ekle','Add property')}</button>
       <button class="btn" id="wPick">${L('Dosyadan içe aktar','Import from file')}</button>
       <input type="file" id="wImport" accept="application/json,.json" hidden>
-    </div></div></section><p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+    </div></div></section><p class="credit">Varlık Defteri v${APP_VERSION}</p>`;
 }
 function bindWelcome() {
   $('#wPick').onclick = () => $('#wImport').click();
@@ -1377,7 +1377,7 @@ function viewOzet() {
     ${ozetNotesHTML()}
     <div class="section-title">${L('Seçili mülkler','Selected properties')}</div>
     <div class="list">${byUse(scope).map(card).join('')}</div>
-    <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+    <p class="credit">Varlık Defteri v${APP_VERSION}</p>`;
   $$('[data-mode]').forEach(
     b =>
       (b.onclick = () => {
@@ -4026,7 +4026,7 @@ function viewAyar() {
     </div><p class="muted small">İçe aktarma birleştirir: aynı kayıt varsa yeni olan kazanır.</p></div>
     <button type="button" class="btn block help-all" id="aHelp">${Help.mark} ${L('Yardım', 'Help')}</button>
     ${AppIcons.settingsHTML()}
-    <p class="credit">Mülk Defteri v${APP_VERSION}</p>`;
+    <p class="credit">Varlık Defteri v${APP_VERSION}</p>`;
   Simple.bindSettings();
   $('#aHelp').onclick = () => Help.open();
   $('#aResident').onchange = async e => {
@@ -4229,7 +4229,7 @@ async function runPcloudTest() {
   };
   line(
     null,
-    `Mülk Defteri v${APP_VERSION} · ${navigator.userAgent.includes('iPhone') ? 'iPhone' : navigator.platform}`,
+    `Varlık Defteri v${APP_VERSION} · ${navigator.userAgent.includes('iPhone') ? 'iPhone' : navigator.platform}`,
   );
   try {
     const u = await PCloud.userinfo();
@@ -4531,7 +4531,7 @@ async function exportJSON() {
   if (Assets.env) data.varliklar = Assets.env; // şifreli haliyle
   await deliver(
     new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }),
-    `Mülk Defteri Yedek ${todayISO()}.json`,
+    `Varlık Defteri Yedek ${todayISO()}.json`,
   );
 }
 /** Kayıtları birleştir: id eşleşirse updatedAt'i büyük olan kazanır */
@@ -4553,7 +4553,7 @@ async function importJSON(file) {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.app !== 'kira-defteri') throw new Error('Bu dosya Mülk Defteri yedeği değil');
+    if (data.app !== 'kira-defteri') throw new Error('Bu dosya Varlık Defteri yedeği değil');
     validateBackup(data);
     let n = 0;
     for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) n += await mergeRecords(s, data[s]);

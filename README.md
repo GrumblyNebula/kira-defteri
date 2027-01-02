@@ -1,4 +1,4 @@
-# Mülk Defteri
+# Varlık Defteri
 
 Kişisel kullanım için gelir/gider takibi (PWA).
 Veri cihazda ve kullanıcının kendi bulut hesabında tutulur; bu repoda veri yoktur.
