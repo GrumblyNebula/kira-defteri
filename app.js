@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.50.0';
+const APP_VERSION = '0.51.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -4528,6 +4528,7 @@ async function exportJSON() {
   const data = { app: 'kira-defteri', version: 1, exportedAt: new Date().toISOString() };
   for (const s of ['props', 'recurring', 'tx', 'reminders', 'loans']) data[s] = await DB.all(s);
   data.docs = (await DB.all('docs')).map(({ blob, ...m }) => m);
+  if (Assets.env) data.varliklar = Assets.env; // şifreli haliyle
   await deliver(
     new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }),
     `Mülk Defteri Yedek ${todayISO()}.json`,
@@ -4560,6 +4561,7 @@ async function importJSON(file) {
       'docs',
       (data.docs || []).filter(d => d && ['cloud', 'done'].includes(d.status)),
     );
+    if (data.varliklar) await Assets.restore(data.varliklar);
     await loadAll();
     await migrateData();
     toast(
@@ -4614,7 +4616,7 @@ const offsetsOf = c => {
 function computeReminders(today = todayISO(), days = 60) {
   const end = addDays(today, days);
   const out = [];
-  out.push(...Loans.reminders(today, end), ...leaseReminders(today, end));
+  out.push(...Loans.reminders(today, end), ...leaseReminders(today, end), ...Assets.reminders(today, end));
   const months = [];
   let [y, m] = addDays(today, -40).split('-').map(Number);
   while (ymKey(y, m) <= addMonthKey(end.slice(0, 7), 1)) {
@@ -4717,8 +4719,8 @@ function computeReminders(today = todayISO(), days = 60) {
 }
 
 /** tick verilirse satırın başına kutu konur (i: listedeki sıra) */
-const reminderRow = (x, i, tick = false) => `<div class="due${x.custom ? ' clickable' : ''}" ${x.custom ? `data-rem="${esc(x.custom)}"` : ''}>
-  ${tick ? (x.t || x.x || x.d ? `<label class="rem-tick"><input type="checkbox" data-remtick="${i}" aria-label="${esc(x.metin)}: ${L('yapıldı', 'done')}"></label>` : '<span class="rem-tick"></span>') : ''}<div><div class="t" data-no-i18n>${esc(x.metin)}</div><div class="s">${fmtDate(x.tarih)}${x.tarih === todayISO() ? ` · <span>bugün</span>` : ''}</div></div>${x.custom ? '<span class="muted">›</span>' : ''}</div>`;
+const reminderRow = (x, i, tick = false) => `<div class="due${x.custom || x.asset ? ' clickable' : ''}" ${x.custom ? `data-rem="${esc(x.custom)}"` : x.asset ? `data-rem="as:${esc(x.asset)}"` : ''}>
+  ${tick ? (x.t || x.x || x.d || x.asset ? `<label class="rem-tick"><input type="checkbox" data-remtick="${i}" aria-label="${esc(x.metin)}: ${L('yapıldı', 'done')}"></label>` : '<span class="rem-tick"></span>') : ''}<div><div class="t" data-no-i18n>${esc(x.metin)}</div><div class="s">${fmtDate(x.tarih)}${x.tarih === todayISO() ? ` · <span>bugün</span>` : ''}</div></div>${x.custom || x.asset ? '<span class="muted">›</span>' : ''}</div>`;
 /** Kendi anımsatıcının bir tarihini yapıldı / yapılmadı say. En son 24 tarih tutulur */
 async function markReminder(id, d, on) {
   const c = await DB.get('reminders', id);
@@ -4729,6 +4731,7 @@ async function markReminder(id, d, on) {
 }
 /** Kutu: para kaydıysa Kayıtlar'daki kutuyla aynı onay, kendi anımsatıcınsa "yapıldı" */
 async function tickReminder(x) {
+  if (x.asset) return openAsset(x.asset); // bakiye girilince kendiliğinden kalkar
   if (x.d) {
     await markReminder(x.custom, x.d, true);
     toast(L('Yapıldı olarak işaretlendi', 'Marked as done'));
@@ -4942,7 +4945,7 @@ const GoogleRem = {
       this.again = true;
       return;
     }
-    const list = computeReminders().map(({ id, tarih, metin }) => ({ id, tarih, metin }));
+    const list = computeReminders().map(({ id, tarih, metin, kime }) => ({ id, tarih, metin, ...(kime ? { kime } : {}) }));
     const hash = strHash(I18N.lang + JSON.stringify(list));
     const c = this.conf;
     if (!force && c.lastHash === hash && Date.now() - (c.lastAt || 0) < 12 * 3600e3) return;
@@ -5419,6 +5422,11 @@ const Sync = {
       } catch (e) {
         console.warn(e);
       }
+      try {
+        if (await Assets.sync(vid)) changed = true;
+      } catch (e) {
+        console.warn(e);
+      }
       this.retried = false;
       const c = PCloud.conf;
       c.lastSync = Date.now();
@@ -5652,6 +5660,7 @@ async function init() {
   } catch {}
   await loadAll();
   await Shared.load();
+  await Assets.load().catch(console.warn);
   // Projeksiyonun enflasyon ve kur yolu
   await Promise.all([Infl.load(), World.load()]).catch(console.warn);
   const migrated = await migrateData();

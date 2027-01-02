@@ -118,6 +118,13 @@ const Help = (() => {
       'Deniz Evi %80, Dağ Evi %45: Deniz Evi harcanan paranın daha büyük kısmını geri getirmiş.|Deniz Evi 80%, Dağ Evi 45%: Deniz Evi has returned more of what was spent.',
     ),
     T(
+      'varlik',
+      'Varlıklarım|My assets',
+      'Evler, nakit, hisse, kripto, maden ve emtianın toplamı; borçlar düşünce kalan net varlık. Türe dokununca ülke ülke payını ve tek tek varlıkları görürsün.|The total of homes, cash, stocks, crypto, metals and commodities, and the net worth after debts. Tap a type for its share by country and the single items.',
+      'Ev için en son girdiğin değer, borç için kredinin bugünkü bakiyesi alınır. Ötekiler miktar çarpı son fiyattır; hepsi son kurla seçtiğin para birimine çevrilir. Vadeli hesapta bugüne kadar işleyen net faiz de sayılır (365 gün üzerinden, kesilen vergi düşülerek). Ev dışındaki kayıtlar parolayla şifrelidir, Excel’e ve vergiye girmez.|Homes use the last value you entered and debts use today’s loan balance. The rest is quantity times the last price, converted at the latest rate. Term deposits include the net interest earned so far (365-day year, after withheld tax). Everything except homes is encrypted with your password and stays out of Excel and tax.',
+      '300.000 $ ev, 40.000 $ nakit ve 120.000 $ kredi varsa varlık 340.000 $, net varlık 220.000 $ olur. Nakdin payı %12’dir.|With a $300,000 home, $40,000 cash and a $120,000 loan, assets are $340,000 and net worth is $220,000. Cash is 12% of assets.',
+    ),
+    T(
       'kur',
       'Kur|Exchange rates',
       'Her paranın bugünkü karşılığı, geçmişi ve tahmini.|What each currency is worth today, its past and the forecast.',
@@ -198,7 +205,7 @@ const Help = (() => {
   const VIEW = { ozet: 'ozet', tekrar: 'tekrar', ortak: 'ortak', lease: 'sozlesme', leaseform: 'sozlesme', tenants: 'kiraci', notlar: 'belge', yatirim: 'yatirim', mortgage: 'mortgage', hatirlat: 'hatirlatma', vergi: 'vergi', ayar: 'ayarlar' };
   const topicOf = () => {
     if (S.view === 'kayit') return S.propOpen ? 'ev' : 'kayitlar';
-    if (S.view === 'yatirim') return { infl: 'enflasyon', fx: 'kur', rate: 'faiz' }[S.invTab] || 'yatirim';
+    if (S.view === 'yatirim') return { infl: 'enflasyon', fx: 'kur', rate: 'faiz', varlik: 'varlik' }[S.invTab] || 'yatirim';
     if (S.view === 'value') return $('#valTabs [data-vt="rent"].on') ? 'kiradeger' : 'evdeger';
     if (S.view === 'amort') return $('#amMode [data-am="years"].on') ? 'yillar' : 'amort';
     return VIEW[S.view];

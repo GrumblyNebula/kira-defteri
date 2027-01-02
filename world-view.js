@@ -1,5 +1,5 @@
-/* Yatırım sekmesinin listesi ve ülke ekranları (v0.50.0): Gayrimenkul · Kur · Enflasyon · Faiz.
-   S.invTab: '' liste, 'evler', 'fx', 'infl', 'rate' · S.invC: açık ülke (ISO3) ya da 'XAU'
+/* Yatırım sekmesinin listesi ve ülke ekranları (v0.50.0): Varlıklarım · Kur · Enflasyon · Faiz.
+   S.invTab: '' liste, 'varlik' (assets-view.js), 'evler', 'fx', 'infl', 'rate' · S.invC: açık ülke (ISO3) ya da 'XAU'
    Hangi ülke olursa olsun aynı ekran ve aynı yöntem; ayrıntılı kaynak kutusu olanlarda o kutular da açılır. */
 'use strict';
 const WV = {
@@ -11,18 +11,18 @@ const WV = {
   },
 };
 const INV_ITEMS = [
-  ['evler', 'Gayrimenkul|Property', 'Evlerin kendini ne kadar ödediği, kira ve değer|How far each home has paid itself back, rent and value', 'm3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6'],
+  ['varlik', 'Varlıklarım|My assets', 'Evler, nakit, hisse, kripto ve madenler; net varlık|Homes, cash, stocks, crypto and metals; net worth', 'M12 3v9h9A9 9 0 1 1 12 3Zm4 .9A9 9 0 0 1 20.1 8H16Z'],
   ['fx', 'Kur|Exchange rates', 'Para birimlerinin bugünkü hali, geçmişi ve tahmini|Currencies today, their past and the forecast', 'M4 8h13m0 0-4-4m4 4-4 4M20 16H7m0 0 4-4m-4 4 4 4'],
   ['infl', 'Enflasyon|Inflation', 'Fiyatların ülke ülke artışı ve beklenen gidişat|How prices rise in each country and what is expected', 'M4 19h16M5 15l4-4 3 3 7-7m0 0h-4m4 0v4'],
   ['rate', 'Faiz|Interest rates', 'Merkez bankası faizleri ve önümüzdeki yılların tahmini|Central bank rates and the forecast for the coming years', 'M6 18 18 6M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm8 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z'],
 ];
-const invName = k => mt(INV_ITEMS.find(x => x[0] === k)[1]);
+const invName = k => (k === 'evler' ? L('Gayrimenkul', 'Property') : mt(INV_ITEMS.find(x => x[0] === k)[1]));
 /** Alt ekranların başlığı: geri + ad */
 const invHeadHTML = (title, c = '') => `<div class="prop-head" id="invTab"><button class="back-btn" id="invBack">‹ <span>${L('Geri', 'Back')}</span></button></div><h2>${c ? `<span class="flag" aria-hidden="true">${c}</span> ` : ''}${esc(title)}</h2>`;
 function bindInvHead() {
   $('#invBack').onclick = () => {
     if (history.state?.app && history.state.depth > 1) return history.back();
-    S.invC ? (S.invC = '') : (S.invTab = '');
+    S.invC ? (S.invC = '') : (S.invTab = S.invTab === 'evler' ? 'varlik' : '');
     Nav.replace();
     render();
   };
@@ -43,6 +43,7 @@ function openInflation(cur) {
 
 function viewInvest() {
   const k = S.invTab;
+  if (k === 'varlik') return assetsView();
   if (k === 'fx' || k === 'infl' || k === 'rate') return worldView(k);
   $('#view').innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2><div class="inv-menu">${INV_ITEMS.map(([id, n, d, path]) => `<button type="button" class="card inv-item" data-inv="${id}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span><b>${mt(n)}</b><small>${mt(d)}</small></span><i aria-hidden="true">›</i></button>`).join('')}</div>`;
   $$('[data-inv]').forEach(b => (b.onclick = () => openInv(b.dataset.inv)));

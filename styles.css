@@ -5270,3 +5270,150 @@ body.help-open {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+
+/* ---- v0.51.0: Varlıklarım ---- */
+.as-ring {
+  position: relative;
+  width: min(230px, 70vw);
+  margin: 4px auto 14px;
+}
+.as-ring svg {
+  display: block;
+  width: 100%;
+}
+.as-ring > div {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 2px;
+}
+.as-ring small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.as-ring b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.as-totals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.as-totals div {
+  display: grid;
+  gap: 2px;
+}
+.as-totals span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.as-totals b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.as-base {
+  max-width: 160px;
+  margin: 6px 0 0;
+}
+.as-dot {
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  border-radius: 4px;
+}
+.as-mid {
+  text-align: center;
+}
+.as-head {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.as-head > b {
+  font-size: 24px;
+}
+.as-share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  margin-bottom: 12px;
+}
+.as-share > small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 13px;
+}
+.as-share > i {
+  grid-column: 1 / -1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+.as-share > i > i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+.as-item > span:nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.as-item small b {
+  display: inline;
+  font-size: inherit;
+}
+.wv-row small.as-up {
+  color: var(--in);
+}
+.wv-row small.late {
+  color: var(--out);
+}
+.as-lot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.as-lot > .fld {
+  min-width: 0;
+  margin: 0;
+}
+.as-lot > .btn {
+  align-self: end;
+  justify-self: end;
+  min-width: 44px;
+  min-height: 44px;
+}
+.as-bad {
+  padding: 8px 0;
+  gap: 12px;
+}
+.as-bad > span {
+  text-align: right;
+}
+.mlform [data-f].hidden {
+  display: none;
+}
+.as-echo {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.as-echo:empty {
+  display: none;
+}
+#asBox {
+  display: grid;
+  gap: 12px;
+}
+#asBox > * {
+  margin-top: 0;
+  margin-bottom: 0;
+  min-width: 0;
+}

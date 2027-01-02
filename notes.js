@@ -105,6 +105,7 @@ function bindOzetNotes() {
 
 /** Anımsatıcıyı aç: nota bağlıysa notu, değilse anımsatıcı formunu */
 function openReminder(id) {
+  if (id.startsWith('as:')) return openAsset(id.slice(3));
   const r = D.reminders.find(x => x.id === id);
   if (!r) return;
   const p = r.noteId && propById(r.propertyId),
