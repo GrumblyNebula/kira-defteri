@@ -168,7 +168,7 @@ const Simple = (() => {
   }
   function yatirim(rows, tOut, tGot, o) {
     if (!on || !rows.length) return;
-    head($('#invTab'), [
+    head($('#view > .help-row, #view > h2'), [
       rows.some(r=>r.z.partial) ? L('Eksik veriler var. Aşağıdaki toplamlar yalnız hesaplanabilen tutarları içerir.', 'Some data is missing. The totals cover only amounts that can be calculated.') : L(`Bütün evlere <b>${fmtUnit(tOut, o.unit)}</b> harcandı, <b>${fmtUnit(tGot, o.unit)}</b> karşılığı var.`, `<b>${fmtUnit(tOut, o.unit)}</b> was spent on all homes, <b>${fmtUnit(tGot, o.unit)}</b> is there in return.`),
       (o.value ? L('Karşılık: gelen kiralar ve evlerin bugünkü değeri.', 'In return: rent received plus what the homes are worth today.') : L('Karşılık: yalnız gelen kiralar.', 'In return: rent received only.')) +
         ' ' +
@@ -180,7 +180,7 @@ const Simple = (() => {
     if (!on || cur === 'XAU') return;
     const w = InflView.used(cur, InflView.last(cur)),
       m = v => fmtMoney(Math.round(v), cur).replace(/[,.]00(?=\D*$)/, '');
-    head($('#invTab'), [
+    head($('#view > .help-row, #view > h2'), [
       L(`Fiyatlar son bir yılda <b>${pctTxt(w, 0)}</b> arttı.`, `Prices rose <b>${pctTxt(w, 0)}</b> over the last year.`),
       L(`Geçen yıl ${m(1000)} ile alınanı bugün almak için ${m(1000 * (1 + w / 100))} gerekir.`, `What ${m(1000)} bought a year ago now costs ${m(1000 * (1 + w / 100))}.`),
     ]);

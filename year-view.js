@@ -153,7 +153,7 @@ function docsNotesView() {
   const chip = (k, l, n) => `<button class="chip ${f === k ? 'active' : ''}" data-dn="${k}">${l}${n ? ` · ${n}` : ''}</button>`;
   $('#view').innerHTML =
     sectionHead(p, L('Belgeler ve Notlar', 'Documents & Notes')) +
-    `<div class="lease-actions dn-add"><button class="btn primary" id="noteNew">+ ${L('Not', 'Note')}</button><button class="btn primary" id="dnAdd">+ ${L('Belge', 'Document')}</button><button class="btn" id="remNewProp">+ ${L('Hatırlatma', 'Reminder')}</button></div>
+    `<div class="lease-actions dn-add"><button class="btn primary" id="noteNew">+ ${L('Not', 'Note')}</button><button class="btn primary" id="dnAdd">+ ${L('Belge', 'Document')}</button><button class="btn" id="remNewProp">+ ${L('Anımsatıcı', 'Reminder')}</button></div>
     <div class="chips" id="dnFilter">${chip('all', L('Hepsi', 'All'), docs.length + notes.length)}${chip('docs', L('Belgeler', 'Documents'), docs.length)}${chip('notes', L('Notlar', 'Notes'), notes.length)}</div>
     ${f !== 'docs' && top.length ? `<div class="card note-card">${top.map(x => noteRow(x, false)).join('')}</div>` : ''}
     ${f !== 'docs' && rems.length ? `<div class="card">${rems.map(c => `<div class="due clickable" data-rem="${esc(c.id)}"><div><div class="t" data-no-i18n>⏰ ${esc(c.title)}</div><div class="s">${fmtDate(next(c))}${next(c) === today ? ' · ' + L('bugün', 'today') : ''}</div></div><span class="muted">›</span></div>`).join('')}</div>` : ''}

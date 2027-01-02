@@ -1,6 +1,6 @@
-/* Notlar (v0.2.2): her eve tarihli not, etiket, dosya eki, sabitleme, isteğe bağlı bitiş tarihi ve hatırlatma.
+/* Notlar (v0.2.2): her eve tarihli not, etiket, dosya eki, sabitleme, isteğe bağlı bitiş tarihi ve anımsatıcı.
    Notlar mülk kaydında (p.notes) durur; silinen not mezar taşı olarak kalır ki eşitlemede geri gelmesin.
-   Hatırlatma, hatırlatmalar deposunda noteId ile bağlı bir kayıttır: e-postaya sadece not başlığı ve ev adı gider. */
+   Anımsatıcı, anımsatıcılar deposunda noteId ile bağlı bir kayıttır: e-postaya sadece not başlığı ve ev adı gider. */
 'use strict';
 
 const NOTE_TAGS = {
@@ -52,7 +52,7 @@ function noteRow({ p, n }, showProp) {
     ${tags.length ? `<div class="note-tags">${tags.join('')}</div>` : ''}</div><span class="muted">›</span></div>`;
 }
 
-/** Not akışı: üstte sabit/aktif notlar, sonra hatırlatmalar, sonra diğer notlar. */
+/** Not akışı: üstte sabit/aktif notlar, sonra anımsatıcılar, sonra diğer notlar. */
 function notesFeedHTML(items, reminderHTML, { showProp = false, limit = 0, expanded = false, moreId = '' } = {}) {
   const today = todayISO(),
     sorted = sortNoteItems(items, today),
@@ -84,9 +84,9 @@ function bindNoteRows(root = document) {
   );
 }
 
-/** Özet'teki bölüm: bütün evlerin notları + önümüzdeki 14 günün hatırlatmaları. */
+/** Özet'teki bölüm: bütün evlerin notları + önümüzdeki 14 günün anımsatıcıları. */
 function ozetNotesHTML() {
-  return `<div class="section-title spread"><span>${L('Notlar ve hatırlatmalar', 'Notes and reminders')}</span><span class="row nowrap"><button class="btn small" id="noteNewOz">+ ${L('Not', 'Note')}</button><button class="btn small" id="remAll">${L('Hatırlatmalar', 'Reminders')}</button></span></div>
+  return `<div class="section-title spread"><span>${L('Notlar ve anımsatıcılar', 'Notes and reminders')}</span><span class="row nowrap"><button class="btn small" id="noteNewOz">+ ${L('Not', 'Note')}</button><button class="btn small" id="remAll">${L('Anımsatıcılar', 'Reminders')}</button></span></div>
     ${notesFeedHTML(noteItems(D.props), remindersCardHTML(), { showProp: true, limit: NOTE_PREVIEW, expanded: !!S.ozNotesAll, moreId: 'ozNotesMore' })}`;
 }
 function bindOzetNotes() {
@@ -103,7 +103,7 @@ function bindOzetNotes() {
     });
 }
 
-/** Hatırlatmayı aç: nota bağlıysa notu, değilse hatırlatma formunu */
+/** Anımsatıcıyı aç: nota bağlıysa notu, değilse anımsatıcı formunu */
 function openReminder(id) {
   const r = D.reminders.find(x => x.id === id);
   if (!r) return;
@@ -136,8 +136,8 @@ function noteForm(p0, old = null, { choose = false } = {}) {
     <label class="fld"><span>${L('Not', 'Note')}</span><textarea class="inp" id="nBody" rows="5" maxlength="5000">${esc(n.body || '')}</textarea></label>
     <label class="checks"><label><input type="checkbox" id="nPin" ${n.pinned ? 'checked' : ''}> 📌 ${L('Sabitle (en üstte dursun)', 'Pin (keep on top)')}</label></label>
     <label class="fld"><span>${L('Bitiş tarihi (isteğe bağlı) — o güne kadar aktif, en üstte', 'End date (optional) — active and on top until then')}</span><input class="inp" type="date" id="nUntil" value="${esc(n.until || '')}"></label>
-    <label class="checks"><label><input type="checkbox" id="nRem" ${rem && rem.active !== false ? 'checked' : ''}> ⏰ ${L('Hatırlat', 'Remind me')}</label></label>
-    <div class="fields2" id="nRemBox" ${rem && rem.active !== false ? '' : 'hidden'}><label class="fld"><span>${L('Hatırlatma tarihi', 'Reminder date')}</span><input class="inp" type="date" id="nRemDate" value="${esc(rem?.date || n.until || n.date)}"></label>
+    <label class="checks"><label><input type="checkbox" id="nRem" ${rem && rem.active !== false ? 'checked' : ''}> ⏰ ${L('Anımsat', 'Remind me')}</label></label>
+    <div class="fields2" id="nRemBox" ${rem && rem.active !== false ? '' : 'hidden'}><label class="fld"><span>${L('Anımsatıcı tarihi', 'Reminder date')}</span><input class="inp" type="date" id="nRemDate" value="${esc(rem?.date || n.until || n.date)}"></label>
     <label class="fld"><span>${L('Kaç gün önce (virgülle)', 'Days before (comma separated)')}</span><input class="inp" id="nRemOff" inputmode="numeric" value="${esc(rem ? offsetsOf(rem).join(', ') : '0')}"></label></div>
     <div class="section-title">${L('Ekler', 'Attachments')}</div>
     <div id="nDocs">${
@@ -192,7 +192,7 @@ function noteForm(p0, old = null, { choose = false } = {}) {
           return toast(L('Bitiş tarihi notun tarihinden önce olamaz.', 'End date cannot be before the note date.'));
         let offsets = [0];
         if (remOn) {
-          if (!Mortgage.valid(remDate)) return toast(L('Hatırlatma tarihi seç.', 'Choose a reminder date.'));
+          if (!Mortgage.valid(remDate)) return toast(L('Anımsatıcı tarihi seç.', 'Choose a reminder date.'));
           const parts = $('#nRemOff', el).value.trim().split(/[\s,;]+/).filter(Boolean);
           if (parts.some(x => !/^\d{1,3}$/.test(x) || +x > 730)) return toast(L('Gün sayıları 0–730 olmalı.', 'Days must be 0–730.'));
           offsets = parts.length ? [...new Set(parts.map(Number))].sort((a, b) => b - a) : [0];
@@ -267,7 +267,7 @@ function noteForm(p0, old = null, { choose = false } = {}) {
           if (
             !(await confirmBox(
               L(
-                `Not silinsin mi?${nd ? ` ${nd} ek de pCloud'dan silinir.` : ''}${rem ? ' Hatırlatması da silinir.' : ''}`,
+                `Not silinsin mi?${nd ? ` ${nd} ek de pCloud'dan silinir.` : ''}${rem ? ' Anımsatıcısı da silinir.' : ''}`,
                 `Delete note?${nd ? ` ${nd} attachment(s) are deleted from pCloud too.` : ''}${rem ? ' Its reminder is deleted too.' : ''}`,
               ),
             ))

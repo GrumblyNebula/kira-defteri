@@ -106,7 +106,7 @@ async function rentCommit(p, c, k, build) {
   await purgeOrphanDocs();
   FX.schedule();
   if ([...changes.values()].some(t => !t.deleted && !t.rate)) Rates.later();
-  // Depozito bittiyse iade hatırlatması da kalkar
+  // Depozito bittiyse iade anımsatıcısı da kalkar
   const rem = D.reminders.find(x => x.id === ('deprem_' + lease.id).slice(0, 128));
   if (rem && !(leaseDeposit(propById(p.id), lease).total > 0.004)) await softDelete('reminders', { ...rem });
 }

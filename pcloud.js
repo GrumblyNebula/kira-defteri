@@ -251,10 +251,13 @@
       const j = await this.call('uploadfile', { folderid, filename, nopartial: 1 }, fd);
       return j.metadata[0];
     },
+    ownBridge: () => (location.protocol === 'https:' && !/(^|\.)github\.io$/.test(location.hostname) ? location.origin + '/kopru' : ''),
     /** Okuma yöntemleri — sırayla denenir; çalışan hatırlanır */
     bridge() {
       const b = ls.get('workerUrl');
-      if (!b || b !== ls.get('approvedBridge')) return '';
+      // Uygulama kendi adresinden sunuluyorsa köprü de oradadır; ayrıca girilmiş adres varsa o geçerlidir
+      if (!b) return PC.ownBridge();
+      if (b !== ls.get('approvedBridge')) return '';
       try {
         const u = new URL(String(b));
         return u.protocol === 'https:' ? (u.origin + u.pathname).replace(/\/+$/, '') : '';

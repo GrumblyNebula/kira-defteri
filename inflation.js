@@ -396,12 +396,8 @@ const Infl = {
   },
 
   /* ---------- İnternet ---------- */
-  /** Aylık işin yazdığı dosya: sitenin kendi GitHub deposundaki veri/enflasyon.json */
-  ownURL() {
-    const m = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname),
-      repo = location.pathname.split('/').filter(Boolean)[0];
-    return m && repo ? `https://raw.githubusercontent.com/${m[1]}/${repo}/HEAD/veri/enflasyon.json` : 'veri/enflasyon.json';
-  },
+  /** Aylık işin yazdığı dosya sitenin kendisinden okunur: depo gizliyken başka yol yoktur */
+  ownURL: () => 'veri/enflasyon.json',
   async refresh(force = false) {
     await this.load();
     const today = todayISO();
@@ -580,7 +576,7 @@ function inflCardHTML() {
       src.fx
         ? `<h4>${L('Dolar/TL tahmini · ilk yıl', 'USD/TRY forecast · first year')}</h4><p class="small muted">${L('İlk yıldan sonra kur, iki ülkenin enflasyon farkı kadar artar. Piyasa ve patlama senaryoları amortisman projeksiyonunda ayrıca seçilir.', 'After the first year the rate grows by the inflation gap. Market and jump scenarios are chosen in the payback projection.')}</p>${rows('fx')}
     ${spot ? ms('Bugün → 12 ay sonra|Today → in 12 months', `${fmtNum(Math.round(spot * 100) / 100)} → ${fmtNum(Math.round(spot * (1 + Infl.fxFirst(spot) / 100) * 100) / 100)}`) : ''}`
-        : `<p class="small muted">${cur === 'AUD' ? L('AUD/USD için bugünkü kur sabit tutulur; geçmişte bundan iyi tahmin eden bir yöntem bulamadık.', 'AUD/USD stays at today’s rate; no method we tested did better.') : ''}</p>`
+        : `<p class="small muted">${L('Kur tahmini iki ülkenin enflasyon farkıyla yürür; Yatırım › Kur’da görünür.', 'The exchange rate forecast follows the inflation gap; see Investment › Rates.')}</p>`
     }
     <h4>${L('Ev fiyatı artışı', 'House price growth')}</h4>${ms('Son 5 yıl · son 1 yıl|Last 5 years · last year', `${pctTxt(Infl.hpiMean(CUR_COUNTRY[cur], 5), 1)} · ${pctTxt(Infl.hpiMean(CUR_COUNTRY[cur], 1), 1)}`)}<p class="small muted">${L(`Ülke geneli, BIS (${Infl.hpiLast(CUR_COUNTRY[cur])}). Evinin bulunduğu yer farklı olabilir.`, `Nationwide, BIS (${Infl.hpiLast(CUR_COUNTRY[cur])}). Your area may differ.`)}</p>
     <details class="more"><summary>${L('Yıllık tablo · elle düzelt', 'Yearly table · override')}</summary>${cpiTableHTML(CUR_COUNTRY[cur])}</details>

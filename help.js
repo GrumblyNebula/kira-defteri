@@ -113,9 +113,30 @@ const Help = (() => {
     T(
       'yatirim',
       'Yatırım|Investment',
-      'Bütün evlerin amortismanı yan yana.|The payback of all homes side by side.',
-      'Hesap, evin Amortisman › Genel ekranıyla aynıdır. Üstten para birimini seçer, evlerin bugünkü değerini ve enflasyonu hesaba katıp katmayacağını belirlersin. Halka dolunca ev, kendine harcanan parayı çıkarmış demektir.|The same calculation as Payback › Overall. Pick the currency on top and whether to include today’s value and inflation. A full ring means the home has earned back what was spent.',
+      'Gayrimenkul, kur, enflasyon ve faiz tek listede. Gayrimenkul, bütün evlerin amortismanını yan yana koyar.|Property, exchange rates, inflation and interest in one list. Property puts the payback of all homes side by side.',
+      'Gayrimenkul’deki hesap, evin Amortisman › Genel ekranıyla aynıdır. Üstten para birimini seçer, evlerin bugünkü değerini ve enflasyonu hesaba katıp katmayacağını belirlersin. Halka dolunca ev, kendine harcanan parayı çıkarmış demektir.|Property uses the same calculation as Payback › Overall. Pick the currency on top and whether to include today’s value and inflation. A full ring means the home has earned back what was spent.',
       'Deniz Evi %80, Dağ Evi %45: Deniz Evi harcanan paranın daha büyük kısmını geri getirmiş.|Deniz Evi 80%, Dağ Evi 45%: Deniz Evi has returned more of what was spent.',
+    ),
+    T(
+      'kur',
+      'Kur|Exchange rates',
+      'Her paranın bugünkü karşılığı, geçmişi ve tahmini.|What each currency is worth today, its past and the forecast.',
+      'Temel parayı üstten seçersin. Tahmin, iki ülkenin beklenen enflasyon farkından gelir: enflasyonu yüksek olanın parası o kadar değer kaybeder. TL’de ilk yıl, Enflasyon › Türkiye’de seçtiğin kur kutuları kullanılır. Kendi tahminin varsa Projeksiyon ayarları’na yazarsın; her yerde o geçerli olur. Kurlar yıllarca bu yoldan sapabilir.|Pick the base currency on top. The forecast follows the gap in expected inflation: the currency with higher inflation loses that much. For the lira, the first year uses the rate boxes chosen under Inflation › Türkiye. Your own forecast goes into Projection settings and is then used everywhere. Rates can stray from this path for years.',
+      'Bir ülkede enflasyon %25, ötekinde %2,5 bekleniyorsa ilk para bir yılda yaklaşık %18 değer kaybeder.|With 25% expected inflation in one country and 2.5% in the other, the first currency loses about 18% in a year.',
+    ),
+    T(
+      'faiz',
+      'Faiz|Interest rates',
+      'Ülkelerin merkez bankası faizi ve önümüzdeki yılların tahmini.|Central bank rates by country and the forecast for the coming years.',
+      'Bugünkü rakam BIS’ten gelir; o okunamazsa çok yakın giden gecelik piyasa faizi (OECD) gösterilir. Tahmin OECD’nindir ve yılda iki kez yenilenir: oradaki artış ya da düşüş bugünkü faize eklenir. Bazı ülkeler için tahmin yayımlanmıyor.|Today’s figure comes from BIS; if that cannot be read, the overnight market rate (OECD), which moves very close to it, is shown. The forecast is the OECD’s, updated twice a year: its rise or fall is added to today’s rate. Some countries have no published forecast.',
+      'Bugün %4, OECD yıl sonuna kadar 0,5 puan düşüş bekliyor: yıl sonu tahmini %3,5.|4% today and the OECD expects a 0.5 point cut by year end: the forecast is 3.5%.',
+    ),
+    T(
+      'senaryo',
+      'Kötü, ortalama, iyi senaryo|Bad, average and good scenario',
+      'Özet ve Amortisman projeksiyonundaki üç gidişat.|The three paths in the overview and payback projections.',
+      'Sözleşme bitince evin kaç gün boş kaldığı, kira zammı, gider, ev değeri ve kur senaryoya göre değişir. Standart her ülke için aynıdır; beklenen enflasyon %10 ve üstündeyse kira her senaryoda enflasyon kadar artar. Rakamları Ayarlar › Projeksiyon ayarları’nda bütün ülkeler, tek ülke ya da tek para için değiştirebilirsin. Kayıtlar ve vergi değişmez.|Empty days when a lease ends, rent rises, costs, home value and rates differ by scenario. The standard is the same for every country; where expected inflation is 10% or more, rent follows inflation in every scenario. Change the figures in Settings › Projection settings for all countries, one country or one currency. Records and tax do not change.',
+      'Sözleşme 30 Haziran’da bitiyor, ortalama senaryo 15 gün: yeni kira 16 Temmuz’da başlar.|The lease ends on 30 June and the average scenario says 15 days: the new rent starts on 16 July.',
     ),
     T(
       'enflasyon',
@@ -154,9 +175,9 @@ const Help = (() => {
     ),
     T(
       'hatirlatma',
-      'Hatırlatmalar|Reminders',
+      'Anımsatıcılar|Reminders',
       'Yaklaşan ve geciken işler: kredi, sigorta, kira, sözleşme bitişi, depozito iadesi.|What is coming up or overdue: loans, insurance, rent, lease ends, deposit returns.',
-      'Çoğu kayıtlardan kendiliğinden doğar. Kredi ve giderler gününde, yatmayan kira vadesinden 3 gün sonra çıkar. Ayarlar’da kuruluysa sabah e-postası da gelir; e-postada tutar yazmaz.|Most come from your records. Loans and costs show on their day, unpaid rent 3 days after it is due. If set up in Settings, a morning email arrives too, without amounts.',
+      'Çoğu kayıtlardan kendiliğinden doğar. Kredi ve giderler gününde, yatmayan kira vadesinden 3 gün sonra çıkar. Kutuyu işaretlersen kira ya da gider Kayıtlar’daki gibi işlenir; kendi eklediğin anımsatıcı yapıldı sayılır ve geri alınabilir. Ayarlar’da kuruluysa sabah e-postası da gelir; e-postada tutar yazmaz.|Most come from your records. Loans and costs show on their day, unpaid rent 3 days after it is due. Ticking a rent or cost books it just like in Entries; your own reminder is marked done and can be undone. If set up in Settings, a morning email arrives too, without amounts.',
       'Kira ayın 1’inde; 4’üne kadar işaretlenmezse "kira gelmedi" diye çıkar.|Rent is due on the 1st; if it is not ticked by the 4th, a reminder appears.',
     ),
     T(
@@ -177,7 +198,7 @@ const Help = (() => {
   const VIEW = { ozet: 'ozet', tekrar: 'tekrar', ortak: 'ortak', lease: 'sozlesme', leaseform: 'sozlesme', tenants: 'kiraci', notlar: 'belge', yatirim: 'yatirim', mortgage: 'mortgage', hatirlat: 'hatirlatma', vergi: 'vergi', ayar: 'ayarlar' };
   const topicOf = () => {
     if (S.view === 'kayit') return S.propOpen ? 'ev' : 'kayitlar';
-    if (S.view === 'yatirim' && S.invTab === 'infl') return 'enflasyon';
+    if (S.view === 'yatirim') return { infl: 'enflasyon', fx: 'kur', rate: 'faiz' }[S.invTab] || 'yatirim';
     if (S.view === 'value') return $('#valTabs [data-vt="rent"].on') ? 'kiradeger' : 'evdeger';
     if (S.view === 'amort') return $('#amMode [data-am="years"].on') ? 'yillar' : 'amort';
     return VIEW[S.view];

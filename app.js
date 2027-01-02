@@ -3,7 +3,7 @@
    senkronizasyonda "yenisi kazanır" birleştirmesi için. */
 'use strict';
 
-const APP_VERSION = '0.49.0';
+const APP_VERSION = '0.50.0';
 /** Mülk türü: kiralık evler vergi raporuna girer; kendi evimiz ve arsa girmez */
 const USES = { rental: 'Kiralık', own: 'Kendi evimiz', land: 'Arsa' };
 const useOf = p => (p && USES[p.use] ? p.use : 'rental');
@@ -747,7 +747,7 @@ function plannedInPeriod(period, propId) {
 }
 
 // ---------------- Kur tahmini ----------------
-/* Son 12 ayın ECB kurlarından aylık ortalamalar; ortalama aylık değişim oranı (bileşik) ileriye taşınır.
+/* Son 12 ayın ECB kurlarından aylık ortalamalar; son kur, Kur ekranındaki tahminle (Scen.worth) ileriye taşınır.
    Sadece gösterim ve Excel TAHMİN sayfası içindir: kayda asla tahmini kur yazılmaz. */
 const Forecast = {
   data: store('forecast') || null,
@@ -778,13 +778,6 @@ const Forecast = {
         const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
         const monthly = {};
         for (const k of keys) monthly[k] = { USD: avg(byMonth[k].USD), TRY: avg(byMonth[k].TRY) };
-        const span = keys.slice(-(this.months + 1)); // son 12 ay (12 aralık)
-        const growth = {};
-        for (const c of ['USD', 'TRY']) {
-          const a = monthly[span[0]][c],
-            b = monthly[span[span.length - 1]][c];
-          growth[c] = Math.pow(b / a, 1 / (span.length - 1)) - 1;
-        }
         const lastDates = Object.keys(j.rates).sort();
         const lastDay = lastDates[lastDates.length - 1];
         const lv = j.rates[lastDay];
@@ -792,7 +785,6 @@ const Forecast = {
           fetched: todayISO(),
           base: lastDay.slice(0, 7),
           last: { USD: lv.AUD, TRY: lv.AUD / lv.TRY },
-          growth,
           monthly,
         };
         store('forecast', this.data);
@@ -805,8 +797,8 @@ const Forecast = {
     })();
     return this.loading;
   },
-  /** Ay için ≈ kur (AUD karşılığı). Geçmiş ay: o ayın ortalaması; gelecek: son kur × (1+g)^n */
-  rate(currency, k) {
+  /** Ay için ≈ kur (AUD karşılığı). Geçmiş ay: o ayın ortalaması; gelecek: son kur, Kur ekranındaki tahmin yolunda (i: senaryo, kayıtlar için ortalama) */
+  rate(currency, k, i = 1) {
     if (currency === 'AUD') return 1;
     const d = this.data;
     if (!d || !d.last?.[currency]) return null;
@@ -814,16 +806,14 @@ const Forecast = {
     const [by, bm] = d.base.split('-').map(Number);
     const [y, m] = k.split('-').map(Number);
     const n = Math.max(0, (y - by) * 12 + (m - bm));
-    return d.last[currency] * Math.pow(1 + d.growth[currency], n);
+    return d.last[currency] * Scen.worth(currency, 'AUD', n / 12, i);
   },
-  note() {
-    const d = this.data;
-    if (!d) return '';
-    const pc = c =>
-      `${c === 'TRY' ? 'TL' : c} ${d.growth[c] >= 0 ? '+' : ''}${(d.growth[c] * 100).toFixed(2)}%${L('/ay', '/month')}`;
+  note(i = 1) {
+    if (!this.data) return '';
+    const pc = c => (v => `${c === 'TRY' ? 'TL' : c} ${v >= 0 ? '+' : '−'}${pctTxt(Math.abs(v), 1)}`)((Scen.worth(c, 'AUD', 1, i) - 1) * 100);
     return L(
-      `≈ tahmini kur: son 12 ayın ECB kurlarına göre aylık eğilim (${pc('USD')}, ${pc('TRY')})`,
-      `≈ estimated rate: monthly trend of the last 12 months of ECB rates (${pc('USD')}, ${pc('TRY')})`,
+      `≈ tahmini kur: bugünkü kur, beklenen enflasyon farkıyla ilerler (AUD karşısında yılda ${pc('USD')}, ${pc('TRY')})`,
+      `≈ estimated rate: today’s rate moved by the expected inflation gap (a year against AUD: ${pc('USD')}, ${pc('TRY')})`,
     );
   },
 };
@@ -1186,7 +1176,7 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
   const out = [];
   for (const t of txInPeriod(null, period, mode === 'proj')) {
     if (!ids.has(t.propertyId) || (t.pending && t.possibleDuplicate)) continue;
-    const rate = t.currency === 'AUD' ? 1 : t.rate || (t.pending ? Forecast.rate(t.currency, t.date.slice(0, 7)) : null);
+    const rate = t.currency === 'AUD' ? 1 : t.rate || (t.pending ? Forecast.rate(t.currency, t.date.slice(0, 7), Scen.sel()) : null);
     out.push({
       kind: 'tx',
       t,
@@ -1205,7 +1195,9 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
       const k = ymKey(mo.y, mo.m);
       for (const x of plannedForMonth(k)) {
         if (!ids.has(x.p.id)) continue;
-        const rate = Forecast.rate(x.p.currency, k);
+        const rate = Forecast.rate(x.p.currency, k, Scen.sel()),
+          // Kredi taksiti ve tutarı önceden belli kalem olduğu gibi kalır; ileri yılların gideri senaryoyla artar
+          amount = x.r.type === 'out' && x.r.amount > 0 && !x.r.steps && Categories.group(x.r.category, 'out') !== 'loan' ? Scen.cost(x.p, x.r.amount, x.dueDate) : x.r.amount;
         out.push({
           kind: 'plan',
           x,
@@ -1214,12 +1206,20 @@ function ozEntries(props, mode = S.ozMode || 'real', period = S.period) {
           type: x.r.type,
           category: x.r.category,
           desc: x.r.desc,
-          amount: x.r.amount,
-          aud: rate > 0 && x.r.amount != null ? Money.round(x.r.amount * rate) : null,
+          amount,
+          aud: rate > 0 && amount != null ? Money.round(amount * rate) : null,
           est: true,
         });
       }
     }
+  // Sözleşmesi biten evin yeniden kiraya verilmesi, seçili senaryoya göre
+  const months = mode === 'proj' ? periodMonths(period) : [];
+  if (months.length)
+    for (const p of props)
+      for (const r of Scen.rents(p, ymKey(months[0].y, months[0].m), ymKey(months.at(-1).y, months.at(-1).m))) {
+        const rate = Forecast.rate(p.currency, r.date.slice(0, 7), Scen.sel());
+        out.push({ kind: 'scen', p, date: r.date, type: 'in', category: 'Kira', desc: L('Yeni sözleşme (senaryo)', 'New lease (scenario)'), amount: r.amount, aud: rate > 0 ? Money.round(r.amount * rate) : null, est: true });
+      }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 function ozOperating(e) {
@@ -1240,10 +1240,21 @@ function ozSums(entries) {
   }
   return s;
 }
+/** Projeksiyonun senaryo seçimi ve tek cümlelik anlatımı */
+function scenBarHTML(scope) {
+  const cs = [...new Set(scope.filter(isRental).map(p => Countries.normalize(p.country)).filter(Boolean))],
+    says = [...new Set(cs.map(c => Scen.says(c)))];
+  return `<div class="scen-bar">${Scen.seg('ozScen')}<button type="button" class="btn small" data-scset aria-label="${L('Projeksiyon ayarları', 'Projection settings')}">⚙</button></div><p class="small muted scen-say">${says.length === 1 ? says[0] : cs.map(c => `<b>${esc(Countries.label(c))}</b> · ${Scen.says(c)}`).join('<br>')}<br>${esc(Forecast.note(Scen.sel()))}</p>`;
+}
+function bindScenSeg(after = render) {
+  $$('[data-scen]').forEach(b => (b.onclick = () => (store('scenario', +b.dataset.scen), after())));
+  $$('[data-scset]').forEach(b => (b.onclick = () => scenForm({ a2: b.dataset.scset || 'all' })));
+}
 function viewOzet() {
   const mode = S.ozMode || 'real';
   const proj = mode === 'proj';
   if (proj && !Forecast.fresh()) Forecast.load();
+  if (proj) World.refresh().then(got => got && S.view === 'ozet' && softRender(), console.warn);
   const hasRentals = D.props.some(isRental);
   if ((S.ozFilter.startsWith('p:') && !propById(S.ozFilter.slice(2))) ||
       (S.ozFilter.startsWith('c:') && !ozScope().length) || (!hasRentals && S.ozFilter === 'all')) {
@@ -1314,7 +1325,7 @@ function viewOzet() {
     )
       .map(p => chip('p:' + p.id, esc(p.name)))
       .join('')}</div>
-    ${Insights.totals(all, pre)}
+    ${proj ? scenBarHTML(scope) : ''}${Insights.totals(all, pre)}
     <div class="cash-grid">
       <section class="card cash-panel">${Insights.cash(entries, proj)}</section>
     <div class="rent-strip">
@@ -1375,6 +1386,7 @@ function viewOzet() {
         render();
       }),
   );
+  bindScenSeg();
   $$('[data-oz]').forEach(
     b =>
       (b.onclick = () => {
@@ -1491,7 +1503,7 @@ function drillDown(kind, entries, scopeName, proj) {
         .map(
           (e, i) => `
       <div class="spread drill-row ${e.kind === 'tx' ? 'clickable' : ''}" ${e.kind === 'tx' ? `data-ddtx="${esc(e.t.id)}"` : ''}>
-        <span><span class="small muted">${fmtDate(e.date)}</span> ${esc(e.p.name)} · ${esc(e.desc)}${e.kind === 'plan' ? ' <span class="tag">planlı</span>' : e.t?.pending ? ' <span class="tag warn">bekleyen</span>' : ''}</span>
+        <span><span class="small muted">${fmtDate(e.date)}</span> ${esc(e.p.name)} · ${esc(e.desc)}${e.kind === 'plan' ? ' <span class="tag">planlı</span>' : e.kind === 'scen' ? ` <span class="tag">${L('senaryo', 'scenario')}</span>` : e.t?.pending ? ' <span class="tag warn">bekleyen</span>' : ''}</span>
         <span class="num ${e.type === 'in' ? 'pos' : 'neg'}">${fmtMoney(e.amount, e.p.currency)}<span class="small muted" style="display:block">${e.aud == null ? 'kur yok' : (e.est ? '≈ ' : '') + fmtMoney(e.aud, 'AUD')}</span></span></div>`,
         )
         .join('') || '<div class="muted small">Kayıt yok</div>'
@@ -1641,7 +1653,7 @@ const Nav = {
     return history.state?.app ? history.state.depth || 1 : 1;
   },
   state(extra = {}) {
-    return { app: 1, depth: this.level(), view: S.view, prop: S.propOpen || null, ...extra };
+    return { app: 1, depth: this.level(), view: S.view, prop: S.propOpen || null, ...(['yatirim', 'amort'].includes(S.view) ? { it: S.invTab || '', ic: S.invC || '' } : {}), ...extra };
   },
   init() {
     try {
@@ -1884,7 +1896,7 @@ function viewProperty() {
     ${yearMode ? yearSummaryHTML(p) : `<div class="grid two">${isRental(p) || list.some(t => t.type === 'in') || planned.some(x => x.r.type === 'in') ? table('in') : ''}${table('out')}</div>
     ${(acqRows => (acqRows.length ? `<div class="card sec-acq"><h3>${L('ALIŞ', 'PURCHASE')} <span class="muted small">· ${L('yıllık gidere dahil değil', 'not in yearly expenses')}</span></h3><table class="ledger"><tbody>${acqRows.map(txRow).join('')}<tr class="total"><td>${L('TOPLAM', 'TOTAL')}</td><td class="num">${fmtMoney(Money.sum(acqRows, t => t.amount), p.currency)}</td></tr></tbody></table></div>` : ''))(list.filter(t => Categories.isAcq(t)))}
     ${depositMonthHTML(p, k)}
-    ${planned.length || list.some(t => t.pending) ? `<p class="muted small">☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur.${Forecast.data ? ' ' + esc(Forecast.note()) + '.' : ''}</p>` : ''}
+    ${planned.length || list.some(t => t.pending) ? `<p class="muted small">☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın anımsatıcısı da iptal olur.${Forecast.data ? ' ' + esc(Forecast.note()) + '.' : ''}</p>` : ''}
     ${(() => {
       const documents = D.docs.filter(
         doc =>
@@ -2385,7 +2397,7 @@ function txForm(init, opts = {}) {
           box.checked = false;
           box.disabled = true;
           $('#fConfInfo', el).textContent = L(
-            'Tarih ileride: kayıt onay bekler. O gün gelince kutuyla onaylarsın; 3 gün içinde onaylanmazsa hatırlatma gelir.',
+            'Tarih ileride: kayıt onay bekler. O gün gelince kutuyla onaylarsın; 3 gün içinde onaylanmazsa anımsatıcı gelir.',
             'Future date: the record waits for confirmation. Tick it when the money moves; a reminder comes if it is not confirmed within 3 days.',
           );
         } else {
@@ -3997,10 +4009,11 @@ function viewAyar() {
     </div>
     <div class="section-title">${L('Enflasyon ve kur', 'Inflation and rates')}</div>
     <div class="card"><p class="small muted" style="margin-top:0">${L('Kaynak seçimi, tahminler ve aylık tablo artık Yatırım › Enflasyon’da.', 'Sources, forecasts and the monthly table are now under Investment › Inflation.')}</p><button type="button" class="btn block" id="aInfl" ${D.props.length ? '' : 'disabled'}>${L('Enflasyon ekranını aç', 'Open the inflation screen')}</button></div>
-    <div class="section-title">Google hatırlatmaları</div>
+    ${scenSettingsHTML()}
+    <div class="section-title">Google anımsatıcıları</div>
     <div class="card" id="grCard">${googleCardHTML()}</div>
     <div class="section-title">Köprü ve kurlar</div>
-    <div class="card"><p style="margin-top:0" class="small">Köprü (Cloudflare Worker), pCloud'dan dosya okumak için gerekli. Kurlar şu an Avrupa Merkez Bankası'ndan; köprüye kur desteği eklenince RBA ve TCMB'den gelecek.</p>
+    <div class="card">${PCloud.ownBridge() && !store('workerUrl') ? `<p class="small" style="margin-top:0">✓ ${L('Köprü bu adreste hazır; bir şey girmene gerek yok.', 'The bridge is ready at this address; nothing to enter.')}</p>` : ''}<p style="margin-top:0" class="small">Köprü (Cloudflare Worker), pCloud'dan dosya okumak için gerekli. Kurlar şu an Avrupa Merkez Bankası'ndan; köprüye kur desteği eklenince RBA ve TCMB'den gelecek.</p>
       <label class="fld"><span>Köprü adresi</span><input class="inp" id="aRateEp" value="${esc(store('workerUrl') || '')}" placeholder="https://kopru.hesap.workers.dev" autocapitalize="off" autocorrect="off"></label>
       <div class="row"><button class="btn" id="aRateSave">Kaydet ve dene</button><button class="btn" id="aRateTest">Bugünün kurunu test et</button></div>
       <div class="ratebox" id="aRateOut" style="margin-top:8px"></div></div>
@@ -4049,6 +4062,8 @@ function viewAyar() {
   bindPcloudCard();
   bindGoogleCard();
   $('#aInfl').onclick = () => openInflation();
+  $('#aScen').onclick = () => scenForm();
+  $('#aOrder').onclick = () => countryOrderForm();
 
   $('#aRateSave').onclick = async () => {
     const v = $('#aRateEp').value.trim().replace(/\/+$/, '');
@@ -4366,8 +4381,8 @@ function propForm(init = {}, { focus } = {}) {
       updPlaceholder();
       const useHint = () => {
         $('#pUseHint', el).textContent = {
-          rental: 'Vergi raporlarına girer; kira hatırlatmaları çalışır.',
-          own: 'Vergi raporlarına girmez; sadece gider ve hatırlatma takibi.',
+          rental: 'Vergi raporlarına girer; kira anımsatıcıları çalışır.',
+          own: 'Vergi raporlarına girmez; sadece gider ve anımsatıcı takibi.',
           land: 'Vergi raporlarına girmez; emlak vergisi gibi giderler takip edilir.',
         }[$('#pUse', el).value];
         specToggle(el, $('#pCountry', el).value, $('#pUse', el).value);
@@ -4560,14 +4575,14 @@ async function importJSON(file) {
   }
 }
 
-// ---------------- Hatırlatmalar ----------------
+// ---------------- Anımsatıcılar ----------------
 const addDays = (iso, n) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
 const REPEATS = { none: 'Tek sefer', monthly: 'Her ay', yearly: 'Her yıl' };
 
-/** Bir hatırlatmanın [from, to] aralığındaki tekrar tarihleri */
+/** Bir anımsatıcının [from, to] aralığındaki tekrar tarihleri */
 function occurrences(c, from, to) {
   const out = [];
   const [cy, cm, cd] = c.date.split('-').map(Number);
@@ -4595,7 +4610,7 @@ const offsetsOf = c => {
   return o.length ? [...new Set(o)].sort((a, b) => b - a) : [0];
 };
 
-/** Önümüzdeki günlerin hatırlatmaları: [{id, tarih, metin, custom?}] — tutar içermez */
+/** Önümüzdeki günlerin anımsatıcıları: [{id, tarih, metin, custom?}] — tutar içermez */
 function computeReminders(today = todayISO(), days = 60) {
   const end = addDays(today, days);
   const out = [];
@@ -4623,7 +4638,7 @@ function computeReminders(today = todayISO(), days = 60) {
       const linked = (txIndex().rec.get(r.id + '|' + k) || [])[0];
       if (!linked && occTaken(r, k)) continue;
       if (linked && !linked.pending) continue;
-      // onay bekleyen kayıt varsa onun tarihi esas alınır (tarih değişince hatırlatma da kayar)
+      // onay bekleyen kayıt varsa onun tarihi esas alınır (tarih değişince anımsatıcı da kayar)
       const due = linked ? linked.date : occ.date;
       const tarih = income ? addDays(due, 3) : due;
       if (tarih < today || tarih > end) continue;
@@ -4642,7 +4657,7 @@ function computeReminders(today = todayISO(), days = 60) {
             `${p.name}: ${r.desc} bugün ödenecek${r.end === k ? ' (son taksit)' : ''}`,
             `${p.name}: ${r.desc} due today${r.end === k ? ' (final instalment)' : ''}`,
           );
-      out.push({ id: `${r.type}:${r.id}:${k}`, tarih, metin });
+      out.push({ id: `${r.type}:${r.id}:${k}`, tarih, metin, ...(linked ? { t: linked } : { x: { r: occ.r, p, key: k, dueDate: occ.date } }) });
     }
   }
   // tekrarlayana bağlı olmayan, onay bekleyen kayıtlar
@@ -4661,7 +4676,7 @@ function computeReminders(today = todayISO(), days = 60) {
           `${p.name}: ${t.desc} not received (expected ${fmtDate(t.date)})`,
         )
       : L(`${p.name}: ${t.desc} bugün ödenecek`, `${p.name}: ${t.desc} due today`);
-    out.push({ id: `t:${t.id}:${t.date}`, tarih, metin });
+    out.push({ id: `t:${t.id}:${t.date}`, tarih, metin, t });
   }
   for (const c of D.reminders) {
     if (c.active === false || !/^\d{4}-\d{2}-\d{2}$/.test(c.date || '')) continue;
@@ -4669,6 +4684,7 @@ function computeReminders(today = todayISO(), days = 60) {
     const pre = p ? p.name + ': ' : '';
     const offs = offsetsOf(c);
     for (const d of occurrences(c, today, addDays(end, Math.max(...offs)))) {
+      if (c.done?.includes(d)) continue;
       for (const n of offs) {
         const tarih = addDays(d, -n);
         if (tarih < today || tarih > end) continue;
@@ -4679,7 +4695,7 @@ function computeReminders(today = todayISO(), days = 60) {
                 `${pre}${c.title} — ${n} gün kaldı (${fmtDate(d)})`,
                 `${pre}${c.title} — in ${n} days (${fmtDate(d)})`,
               );
-        out.push({ id: `c:${c.id}:${d}:${n}`, tarih, metin, custom: c.id });
+        out.push({ id: `c:${c.id}:${d}:${n}`, tarih, metin, custom: c.id, d });
       }
     }
   }
@@ -4700,14 +4716,35 @@ function computeReminders(today = todayISO(), days = 60) {
   return out.sort((a, b) => a.tarih.localeCompare(b.tarih) || a.metin.localeCompare(b.metin, 'tr'));
 }
 
-const reminderRow =
-  x => `<div class="due${x.custom ? ' clickable' : ''}" ${x.custom ? `data-rem="${esc(x.custom)}"` : ''}>
-  <div><div class="t" data-no-i18n>${esc(x.metin)}</div><div class="s">${fmtDate(x.tarih)}${x.tarih === todayISO() ? ` · <span>bugün</span>` : ''}</div></div>${x.custom ? '<span class="muted">›</span>' : ''}</div>`;
+/** tick verilirse satırın başına kutu konur (i: listedeki sıra) */
+const reminderRow = (x, i, tick = false) => `<div class="due${x.custom ? ' clickable' : ''}" ${x.custom ? `data-rem="${esc(x.custom)}"` : ''}>
+  ${tick ? (x.t || x.x || x.d ? `<label class="rem-tick"><input type="checkbox" data-remtick="${i}" aria-label="${esc(x.metin)}: ${L('yapıldı', 'done')}"></label>` : '<span class="rem-tick"></span>') : ''}<div><div class="t" data-no-i18n>${esc(x.metin)}</div><div class="s">${fmtDate(x.tarih)}${x.tarih === todayISO() ? ` · <span>bugün</span>` : ''}</div></div>${x.custom ? '<span class="muted">›</span>' : ''}</div>`;
+/** Kendi anımsatıcının bir tarihini yapıldı / yapılmadı say. En son 24 tarih tutulur */
+async function markReminder(id, d, on) {
+  const c = await DB.get('reminders', id);
+  if (!c || c.deleted) return;
+  const done = (c.done || []).filter(x => x !== d);
+  if (on) done.push(d);
+  await save('reminders', { ...c, done: done.sort().slice(-24) });
+}
+/** Kutu: para kaydıysa Kayıtlar'daki kutuyla aynı onay, kendi anımsatıcınsa "yapıldı" */
+async function tickReminder(x) {
+  if (x.d) {
+    await markReminder(x.custom, x.d, true);
+    toast(L('Yapıldı olarak işaretlendi', 'Marked as done'));
+    return render();
+  }
+  if (x.t) return confirmTx(x.t);
+  const lease = x.x.r.leaseId && leaseData(x.x.p).leases.find(z => z.id === x.x.r.leaseId);
+  // Son ayın kirası peşin alındıysa ikinci kez gelir yazılmasın
+  if (lease && x.x.key === leaseLastPeriod(lease) && leaseDeposit(x.x.p, lease).last > 0.004) return rentForm(x.x.p, lease, x.x.key);
+  return confirmPlanned(x.x);
+}
 
 /** Özet'teki kısa liste: önümüzdeki 14 gün, en fazla 5 */
 function remindersCardHTML() {
   const list = computeReminders(todayISO(), 14);
-  return `<div class="card">${list.length ? list.slice(0, 5).map(reminderRow).join('') : '<div class="empty" style="padding:10px">Önümüzdeki 14 günde hatırlatma yok</div>'}
+  return `<div class="card">${list.length ? list.slice(0, 5).map(x => reminderRow(x)).join('') : '<div class="empty" style="padding:10px">Önümüzdeki 14 günde anımsatıcı yok</div>'}
     ${list.length > 5 ? `<p class="small muted" style="margin:6px 0 0"><span>ve</span> ${list.length - 5} <span>tane daha</span></p>` : ''}</div>`;
 }
 
@@ -4716,13 +4753,20 @@ function viewHatirlat() {
   const action = actionNotices();
   const next = c => occurrences(c, todayISO(), addDays(todayISO(), 800))[0] || null;
   const mine = [...D.reminders].sort((a, b) => (next(a) || '9999').localeCompare(next(b) || '9999'));
-  const g = GoogleRem.configured();
+  const g = GoogleRem.configured(),
+    day = todayISO(),
+    row = (c, d) => ({ custom: c.id, d, tarih: d, metin: (propById(c.propertyId) ? propById(c.propertyId).name + ': ' : '') + c.title }),
+    // Son 30 günde günü geçmiş ve işaretlenmemiş kendi anımsatıcıların
+    late = D.reminders.filter(c => c.active !== false && /^\d{4}-\d{2}-\d{2}$/.test(c.date || '')).flatMap(c => occurrences(c, addDays(day, -30), addDays(day, -1)).filter(d => !c.done?.includes(d)).map(d => row(c, d))),
+    doneList = D.reminders.flatMap(c => (c.done || []).filter(d => d >= addDays(day, -30)).map(d => row(c, d))).sort((a, b) => b.tarih.localeCompare(a.tarih)),
+    rows = [...late, ...list];
   $('#view').innerHTML =
-    `<div class="record-heading"><h2>Hatırlatmalar</h2><button class="btn primary" id="remNew">Hatırlatma ekle</button></div>
+    `<div class="record-heading"><h2>Anımsatıcılar</h2><button class="btn primary" id="remNew">Anımsatıcı ekle</button></div>
     ${g ? '' : `<div class="alert"><span>E-posta için Google bağlantısı kurulmadı.</span> <button class="link" id="remToSettings">Ayarlar</button></div>`}
-    ${action.length ? `<div class="section-title">${L('İşlem bekliyor', 'Action required')} <span class="tag warn">${action.length}</span></div><div class="card act-card">${noticeGroupsHTML(action)}</div>` : ''}<div class="section-title">Önümüzdeki 60 gün</div>
-    <div class="card">${list.length ? list.map(reminderRow).join('') : '<div class="empty" style="padding:10px">Önümüzdeki 60 günde hatırlatma yok</div>'}</div>
-    <div class="section-title">Hatırlatmalarım</div>
+    ${action.length ? `<div class="section-title">${L('İşlem bekliyor', 'Action required')} <span class="tag warn">${action.length}</span></div><div class="card act-card">${noticeGroupsHTML(action)}</div>` : ''}${late.length ? `<div class="section-title">${L('Günü geçti, işaretlenmedi', 'Past due, not ticked')}</div><div class="card">${late.map((x, i) => reminderRow(x, i, true)).join('')}</div>` : ''}<div class="section-title">Önümüzdeki 60 gün</div>
+    <div class="card">${list.length ? list.map((x, i) => reminderRow(x, late.length + i, true)).join('') : '<div class="empty" style="padding:10px">Önümüzdeki 60 günde anımsatıcı yok</div>'}</div>
+    ${doneList.length ? `<details class="card rem-done"><summary>${L('Yapılanlar', 'Done')} (${doneList.length})</summary>${doneList.map(x => `<label class="due"><span class="rem-tick"><input type="checkbox" checked data-remundo="${esc(x.custom)}|${x.d}"></span><span><span class="t" data-no-i18n>${esc(x.metin)}</span><br><span class="s">${fmtDate(x.tarih)}</span></span></label>`).join('')}</details>` : ''}
+    <div class="section-title">Anımsatıcılarım</div>
     <div class="card">${
       mine.length
         ? mine
@@ -4735,10 +4779,10 @@ function viewHatirlat() {
       <span class="muted">›</span></div>`;
             })
             .join('')
-        : '<div class="empty" style="padding:10px">Henüz hatırlatma eklemedin</div>'
+        : '<div class="empty" style="padding:10px">Henüz anımsatıcı eklemedin</div>'
     }</div>
-    <p class="muted small">Otomatik hatırlatmalar: kira vadeden 3 gün sonra (yatmadıysa), kredi ve diğer tekrarlayan giderler ödeme günü (ödenmediyse).</p>
-    <button class="fab" id="fab" aria-label="Hatırlatma ekle">+</button>`;
+    <p class="muted small">${L('Kutuyu işaretlersen kira ya da gider Kayıtlar’daki gibi işlenir; kendi eklediğin anımsatıcı yapıldı sayılır.', 'Ticking a rent or cost books it just like in Entries; your own reminder is marked as done.')}</p><p class="muted small">Otomatik anımsatıcılar: kira vadeden 3 gün sonra (yatmadıysa), kredi ve diğer tekrarlayan giderler ödeme günü (ödenmediyse).</p>
+    <button class="fab" id="fab" aria-label="Anımsatıcı ekle">+</button>`;
   bindNoticeGroups(action);
   $('#remNew').onclick = $('#fab').onclick = () => reminderForm();
   $('#remToSettings') &&
@@ -4746,7 +4790,25 @@ function viewHatirlat() {
       S.view = 'ayar';
       render();
     });
-  $$('[data-rem]').forEach(x => (x.onclick = () => openReminder(x.dataset.rem)));
+  $$('[data-rem]').forEach(x => (x.onclick = e => e.target.closest('.rem-tick') || openReminder(x.dataset.rem)));
+  $$('[data-remtick]').forEach(
+    c =>
+      (c.onchange = async () => {
+        c.checked = false; // kutu, kayıt gerçekten oluşunca satırla birlikte gider
+        c.disabled = true;
+        await tickReminder(rows[+c.dataset.remtick]);
+        c.disabled = false;
+      }),
+  );
+  $$('[data-remundo]').forEach(
+    c =>
+      (c.onchange = async () => {
+        const [id, d] = c.dataset.remundo.split('|');
+        await markReminder(id, d, false);
+        toast(L('Yeniden listeye alındı', 'Back on the list'));
+        render();
+      }),
+  );
 }
 
 function reminderForm(init = {}) {
@@ -4761,14 +4823,14 @@ function reminderForm(init = {}) {
     ...init,
   };
   openModal(
-    `<div class="spread"><h3>${isEdit ? 'Hatırlatmayı düzenle' : 'Yeni hatırlatma'}</h3><button class="link" id="mClose">Kapat</button></div>
-    <label class="fld"><span>Ne hatırlatılsın?</span><input class="inp" id="mTitle" value="${esc(r.title)}" maxlength="100" placeholder="Örn. DASK yenileme, kontrat bitiyor, doktor randevusu"></label>
+    `<div class="spread"><h3>${isEdit ? 'Anımsatıcıyı düzenle' : 'Yeni anımsatıcı'}</h3><button class="link" id="mClose">Kapat</button></div>
+    <label class="fld"><span>Ne anımsatılsın?</span><input class="inp" id="mTitle" value="${esc(r.title)}" maxlength="100" placeholder="Örn. DASK yenileme, kontrat bitiyor, doktor randevusu"></label>
     <label class="fld"><span>Mülk</span><select class="sel" id="mProp"><option value="">Genel / kişisel</option>${propertyOptions(D.props, r.propertyId)}</select></label>
     <div class="fields2"><label class="fld"><span>Tarih</span><input class="inp" type="date" id="mDate" value="${esc(r.date)}"></label>
     <label class="fld"><span>Tekrar</span><select class="sel" id="mRepeat">${Object.entries(REPEATS)
       .map(([k, v]) => `<option value="${k}" ${k === r.repeat ? 'selected' : ''}>${v}</option>`)
       .join('')}</select></label></div>
-    <label class="fld"><span>Kaç gün önce hatırlatılsın? (virgülle birden fazla)</span><input class="inp" id="mOffsets" inputmode="numeric" value="${esc(offsetsOf(r).join(', '))}" placeholder="30, 7, 0"></label>
+    <label class="fld"><span>Kaç gün önce anımsatılsın? (virgülle birden fazla)</span><input class="inp" id="mOffsets" inputmode="numeric" value="${esc(offsetsOf(r).join(', '))}" placeholder="30, 7, 0"></label>
     <p class="muted small" style="margin-top:-6px">0 = o gün. Örnek: 30, 7, 0 → bir ay önce, bir hafta önce ve o gün.</p>
     <label class="checks"><label><input type="checkbox" id="mActive" ${r.active !== false ? 'checked' : ''}> Aktif</label></label>
     <p class="muted small">E-postada sadece bu metin ve mülk adı yazar; tutar gönderilmez.</p>
@@ -4779,7 +4841,7 @@ function reminderForm(init = {}) {
       $('#mSave', el).onclick = async () => {
         const title = $('#mTitle', el).value.trim().replace(/\s+/g, ' ');
         const date = $('#mDate', el).value;
-        if (!title) return toast('Ne hatırlatılacağını yaz');
+        if (!title) return toast('Ne anımsatılacağını yaz');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Geçerli bir tarih seç');
         const raw = $('#mOffsets', el).value.trim();
         const parts = raw ? raw.split(/[\s,;]+/).filter(Boolean) : ['0'];
@@ -4797,12 +4859,12 @@ function reminderForm(init = {}) {
           active: $('#mActive', el).checked,
         });
         closeModal();
-        toast('Hatırlatma kaydedildi');
+        toast('Anımsatıcı kaydedildi');
         render();
       };
       if (isEdit)
         $('#mDel', el).onclick = async () => {
-          if (await confirmBox('Hatırlatma silinsin mi?')) {
+          if (await confirmBox('Anımsatıcı silinsin mi?')) {
             await softDelete('reminders', { ...r });
             render();
           }
@@ -4811,7 +4873,7 @@ function reminderForm(init = {}) {
   );
 }
 
-/** Google Apps Script'e hatırlatma listesini gönderir (cihaz başına ayar) */
+/** Google Apps Script'e anımsatıcı listesini gönderir (cihaz başına ayar) */
 const GoogleRem = {
   timer: null,
   busy: false,
@@ -4896,7 +4958,7 @@ const GoogleRem = {
         verified: r.verified,
       };
       if (force)
-        toast(`${list.length} hatırlatma Google'a gönderildi${r.verified ? '' : ' (yanıt doğrulanamadı)'}`);
+        toast(`${list.length} anımsatıcı Google'a gönderildi${r.verified ? '' : ' (yanıt doğrulanamadı)'}`);
     } catch (e) {
       this.conf = { ...this.conf, lastError: e.message + ' · ' + new Date().toLocaleString(I18N.locale()) };
       if (force) toast('Google: ' + e.message, 6000);
@@ -4917,11 +4979,11 @@ const GoogleRem = {
 
 function googleCardHTML() {
   const c = GoogleRem.conf;
-  return `<p class="small" style="margin-top:0">Hatırlatmalar her sabah 09:00'da e-postayla gelir. Google'a sadece kısa metin ve tarih gider, tutar gitmez.</p>
+  return `<p class="small" style="margin-top:0">Anımsatıcılar her sabah 09:00'da e-postayla gelir. Google'a sadece kısa metin ve tarih gider, tutar gitmez.</p>
     <label class="fld"><span>Apps Script web uygulaması adresi</span><input class="inp" id="grUrl" value="${esc(c.url || '')}" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off"></label>
     <label class="fld"><span>Gizli anahtar (KIRA_ANAHTAR)</span><input class="inp" id="grKey" type="password" value="${esc(c.key || '')}" autocapitalize="off" autocorrect="off" autocomplete="off"></label>
     <div class="row"><button class="btn" id="grSave">Kaydet</button><button class="btn" id="grTest" ${GoogleRem.configured() ? '' : 'disabled'}>Test e-postası</button><button class="btn" id="grPush" ${GoogleRem.configured() ? '' : 'disabled'}>Listeyi şimdi gönder</button></div>
-    ${c.lastAt ? `<p class="small muted" style="margin:8px 0 0">Son gönderim: ${new Date(c.lastAt).toLocaleString(I18N.locale())} · ${c.lastCount} hatırlatma${c.verified === false ? ' · yanıt doğrulanamadı' : ''}</p>` : ''}
+    ${c.lastAt ? `<p class="small muted" style="margin:8px 0 0">Son gönderim: ${new Date(c.lastAt).toLocaleString(I18N.locale())} · ${c.lastCount} anımsatıcı${c.verified === false ? ' · yanıt doğrulanamadı' : ''}</p>` : ''}
     ${c.lastError ? `<p class="small late" style="margin:6px 0 0">Son hata: ${esc(c.lastError)}</p>` : ''}`;
 }
 function bindGoogleCard() {
@@ -4932,7 +4994,7 @@ function bindGoogleCard() {
     const key = $('#grKey', el).value.trim();
     if (!url && !key) {
       GoogleRem.conf = {};
-      toast('Google hatırlatmaları kapatıldı');
+      toast('Google anımsatıcıları kapatıldı');
       el.innerHTML = googleCardHTML();
       bindGoogleCard();
       return;
@@ -5348,6 +5410,11 @@ const Sync = {
         console.warn(e);
       }
       try {
+        if (await World.sync(vid)) changed = true;
+      } catch (e) {
+        console.warn(e);
+      }
+      try {
         if (await Shared.sync(vid)) changed = true;
       } catch (e) {
         console.warn(e);
@@ -5585,6 +5652,8 @@ async function init() {
   } catch {}
   await loadAll();
   await Shared.load();
+  // Projeksiyonun enflasyon ve kur yolu
+  await Promise.all([Infl.load(), World.load()]).catch(console.warn);
   const migrated = await migrateData();
   // Açık bir pencerenin ya da yarım formun yerine geçmesin: boşalana kadar bekler
   const askRelocate = () => (!$('#modal').classList.contains('hidden') || S.view === 'leaseform' ? setTimeout(askRelocate, 4000) : docsRelocationPrompt());
@@ -5616,7 +5685,7 @@ async function init() {
       (b.onclick = () => {
         if (!leaveLeaseForm()) return;
         S.sorting = false;
-        S.invTab = 'evler';
+        S.invTab = S.invC = '';
         if (!Nav.tab(b.dataset.view)) return; // popstate tamamlar
         render();
         window.scrollTo(0, 0);
@@ -5659,6 +5728,8 @@ async function init() {
       return;
     }
     S.view = st.view || 'kayit';
+    S.invTab = st.it || '';
+    S.invC = st.ic || '';
     S.propOpen = st.prop && propById(st.prop) ? st.prop : null;
     if (!S.propOpen && SUB_VIEWS.includes(S.view)) S.view = 'kayit';
     if (!S.propOpen && S.view === 'amort') S.view = 'yatirim';
@@ -5673,7 +5744,7 @@ async function init() {
     e => {
       const t = e.touches[0];
       sw =
-        S.propOpen && t.clientX < 40 && $('#modal').classList.contains('hidden')
+        (S.propOpen || (S.view === 'yatirim' && S.invTab)) && t.clientX < 40 && $('#modal').classList.contains('hidden')
           ? { x: t.clientX, y: t.clientY }
           : null;
     },
@@ -5688,7 +5759,7 @@ async function init() {
         // iOS'un kendi geri hareketi de çalışıyorsa çift geri gitme: kısa süre bekle, popstate gelmediyse geri git
         const before = Nav.pops;
         setTimeout(() => {
-          if (Nav.pops === before) closeProperty();
+          if (Nav.pops === before) S.propOpen ? closeProperty() : $('#invBack')?.click();
         }, 300);
       }
       sw = null;

@@ -8,8 +8,8 @@ I18N.add({
   Özet: 'Summary',
   Kayıtlar: 'Records',
   Yatırım: 'Invest',
-  Hatırlatma: 'Reminders',
-  Hatırlatmalar: 'Reminders',
+  Anımsatıcı: 'Reminders',
+  Anımsatıcılar: 'Reminders',
   Vergi: 'Tax',
   Ayarlar: 'Settings',
   'Ana menü': 'Main menu',
@@ -85,11 +85,11 @@ I18N.add({
   'Mülk ekle': 'Add property',
   'Mülkü düzenle': 'Edit property',
   'Henüz mülk yok': 'No properties yet',
-  'Vergi raporlarına girer; kira hatırlatmaları çalışır.':
+  'Vergi raporlarına girer; kira anımsatıcıları çalışır.':
     'Included in tax reports; rent reminders are active.',
   'Vergi raporlarına girmez; emlak vergisi gibi giderler takip edilir.':
     'Not included in tax reports; costs such as council rates are tracked.',
-  'Vergi raporlarına girmez; sadece gider ve hatırlatma takibi.':
+  'Vergi raporlarına girmez; sadece gider ve anımsatıcı takibi.':
     'Not included in tax reports; expenses and reminders only.',
   'Ad (Excel dosya adında kullanılır)': 'Name (used in Excel file names)',
   'Örn. Deniz evi': 'e.g. Beach house',
@@ -222,28 +222,28 @@ I18N.add({
   '{0} kayıt tanımlı tutarlarla, vade tarihleriyle onaylansın mı?':
     'Confirm {0} records with their set amounts and due dates?',
 
-  // Hatırlatmalar
-  Hatırlatmalarım: 'My reminders',
-  'Hatırlatma ekle': 'Add reminder',
-  'Hatırlatmayı düzenle': 'Edit reminder',
-  'Hatırlatma kaydedildi': 'Reminder saved',
-  'Hatırlatma silinsin mi?': 'Delete this reminder?',
-  'Henüz hatırlatma eklemedin': 'You have not added any reminders yet',
-  'Yaklaşan hatırlatmalar': 'Upcoming reminders',
+  // Anımsatıcılar
+  Anımsatıcılarım: 'My reminders',
+  'Anımsatıcı ekle': 'Add reminder',
+  'Anımsatıcıyı düzenle': 'Edit reminder',
+  'Anımsatıcı kaydedildi': 'Reminder saved',
+  'Anımsatıcı silinsin mi?': 'Delete this reminder?',
+  'Henüz anımsatıcı eklemedin': 'You have not added any reminders yet',
+  'Yaklaşan anımsatıcılar': 'Upcoming reminders',
   'Önümüzdeki 60 gün': 'Next 60 days',
-  'Önümüzdeki 14 günde hatırlatma yok': 'No reminders in the next 14 days',
-  'Önümüzdeki 60 günde hatırlatma yok': 'No reminders in the next 60 days',
-  'Ne hatırlatılsın?': 'What should we remind you of?',
-  'Ne hatırlatılacağını yaz': 'Write what to remind you of',
+  'Önümüzdeki 14 günde anımsatıcı yok': 'No reminders in the next 14 days',
+  'Önümüzdeki 60 günde anımsatıcı yok': 'No reminders in the next 60 days',
+  'Ne anımsatılsın?': 'What should we remind you of?',
+  'Ne anımsatılacağını yaz': 'Write what to remind you of',
   'Örn. DASK yenileme, kontrat bitiyor, doktor randevusu':
     'e.g. insurance renewal, lease ending, doctor appointment',
   'Genel / kişisel': 'General / personal',
   kişisel: 'personal',
-  'Kaç gün önce hatırlatılsın? (virgülle birden fazla)': 'How many days before? (comma-separated)',
+  'Kaç gün önce anımsatılsın? (virgülle birden fazla)': 'How many days before? (comma-separated)',
   '0 = o gün. Örnek: 30, 7, 0 → bir ay önce, bir hafta önce ve o gün.':
     '0 = on the day. Example: 30, 7, 0 → a month before, a week before and on the day.',
   'Gün sayıları 0 ile 730 arasında olmalı': 'Day counts must be between 0 and 730',
-  'Otomatik hatırlatmalar: kira vadeden 3 gün sonra (yatmadıysa), kredi ve diğer tekrarlayan giderler ödeme günü (ödenmediyse).':
+  'Otomatik anımsatıcılar: kira vadeden 3 gün sonra (yatmadıysa), kredi ve diğer tekrarlayan giderler ödeme günü (ödenmediyse).':
     'Automatic reminders: rent 3 days after the due date (if not received), loans and other recurring expenses on the due date (if not paid).',
   'E-postada sadece bu metin ve mülk adı yazar; tutar gönderilmez.':
     'The e-mail contains only this text and the property name; no amounts are sent.',
@@ -255,9 +255,9 @@ I18N.add({
   '{0} gün önce': '{0} days before',
   'o gün': 'on the day',
   '{0} gün sonra': 'in {0} days',
-  'Google hatırlatmaları': 'Google reminders',
-  'Google hatırlatmaları kapatıldı': 'Google reminders turned off',
-  "Hatırlatmalar her sabah 09:00'da e-postayla gelir. Google'a sadece kısa metin ve tarih gider, tutar gitmez.":
+  'Google anımsatıcıları': 'Google reminders',
+  'Google anımsatıcıları kapatıldı': 'Google reminders turned off',
+  "Anımsatıcılar her sabah 09:00'da e-postayla gelir. Google'a sadece kısa metin ve tarih gider, tutar gitmez.":
     'Reminders arrive by e-mail every morning at 09:00. Only short text and dates go to Google, never amounts.',
   'Apps Script web uygulaması adresi': 'Apps Script web app URL',
   'Gizli anahtar (KIRA_ANAHTAR)': 'Secret key (KIRA_ANAHTAR)',
@@ -272,12 +272,12 @@ I18N.add({
   'Listeyi şimdi gönder': 'Send list now',
   'İstek gönderildi; e-posta gelirse bağlantı tamam':
     'Request sent; if the e-mail arrives the connection works',
-  "{0} hatırlatma Google'a gönderildi": '{0} reminders sent to Google',
+  "{0} anımsatıcı Google'a gönderildi": '{0} reminders sent to Google',
   '· yanıt doğrulanamadı': '· response could not be verified',
-  'Son gönderim: {0} · {1} hatırlatma': 'Last sent: {0} · {1} reminders',
-  'Son gönderim: {0} · {1} hatırlatma · yanıt doğrulanamadı':
+  'Son gönderim: {0} · {1} anımsatıcı': 'Last sent: {0} · {1} reminders',
+  'Son gönderim: {0} · {1} anımsatıcı · yanıt doğrulanamadı':
     'Last sent: {0} · {1} reminders · response could not be verified',
-  'Google hatırlatmaları kurulmadı; e-posta gelmez.':
+  'Google anımsatıcıları kurulmadı; e-posta gelmez.':
     'Google reminders are not set up; no e-mails will be sent.',
 
   // Ayarlar / köprü / yedek
@@ -530,7 +530,7 @@ I18N.add({
   '{0} · gecikmiş': '{0} · overdue',
   gecikmiş: 'overdue',
   'Yeni kayıt': 'New record',
-  'Yeni hatırlatma': 'New reminder',
+  'Yeni anımsatıcı': 'New reminder',
   'Belge eklenirse otomatik Ek numarası verilir.':
     'An attachment number is assigned automatically when a document is added.',
   'Belge no: {0}': 'Document no: {0}',
@@ -566,14 +566,10 @@ I18N.add({
   Sırala: 'Reorder',
   Bitti: 'Done',
   'Kartları sürükleyip bırak, sonra "Bitti"ye bas.': 'Drag and drop the cards, then tap "Done".',
-  '☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur.':
+  '☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın anımsatıcısı da iptal olur.':
     '☐ Ticking creates the record with the date and rate of the day you tick it; that month’s reminder is cancelled too.',
-  '☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın hatırlatması da iptal olur. {0}':
+  '☐ İşaretleyince kayıt, işaretlediğin günün tarihi ve kuruyla oluşur; o ayın anımsatıcısı da iptal olur. {0}':
     '☐ Ticking creates the record with the date and rate of the day you tick it; that month’s reminder is cancelled too. {0}',
-  '≈ tahmini kur: son 12 ayın ECB kurlarına göre aylık eğilim ({0})':
-    '≈ estimated rate: monthly trend of the last 12 months of ECB rates ({0})',
-  '≈ tahmini kur: son 12 ayın ECB kurlarına göre aylık eğilim ({0}).':
-    '≈ estimated rate: monthly trend of the last 12 months of ECB rates ({0}).',
   '{0}%/ay': '{0}%/month',
   '{0}%/ay, {1}%/ay': '{0}%/month, {1}%/month',
   '{0}: yattı olarak kaydedildi ({1})': '{0}: recorded as received ({1})',

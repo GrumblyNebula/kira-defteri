@@ -5093,3 +5093,180 @@ body.help-open {
 .inf-then > b {
   font-size: 22px;
 }
+
+/* ---- v0.50.0: Yatırım listesi, ülke listeleri, senaryolar, tikli anımsatıcılar ---- */
+.inv-menu {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.card.inv-item {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  margin: 0;
+  padding: 16px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.inv-item .ico {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.inv-item b,
+.wv-row b {
+  display: block;
+  font-size: 16px;
+}
+.inv-item small,
+.wv-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.inv-item > i,
+.wv-row > i {
+  color: var(--muted);
+  font-style: normal;
+}
+.wv-list {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.wv-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.wv-row:last-child {
+  border-bottom: 0;
+}
+.wv-v {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.flag {
+  font-size: 20px;
+  line-height: 1;
+}
+.wv-base {
+  max-width: 200px;
+}
+.co-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.co-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+}
+.co-row input,
+.rem-tick input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.co-row > span {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.co-row .btn.small {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+.sc-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sc-row > small {
+  display: block;
+  margin-top: 2px;
+}
+.sc-row .inp {
+  margin-top: 6px;
+}
+.sc-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.sc-3 .fld {
+  margin: 0;
+}
+.sc-3 .inp {
+  width: 100%;
+  margin-top: 0;
+}
+.scen-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.scen-bar .seg {
+  flex: 1;
+  margin: 0;
+}
+.scen-bar .seg button {
+  flex: 1;
+  min-height: 40px;
+}
+.scen-bar > .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.scen-say {
+  margin: 4px 0 12px;
+}
+.rem-tick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.due > .rem-tick + div,
+.due > .rem-tick + span {
+  flex: 1;
+  min-width: 0;
+}
+.rem-done summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+.seg.scen-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

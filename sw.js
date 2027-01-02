@@ -1,6 +1,6 @@
 /* Çevrimdışı çalışma: uygulama dosyalarını önbellekte tutar.
    Sürüm değişince CACHE adını artır. Kur ve pCloud istekleri önbelleğe alınmaz. */
-const CACHE = 'kira-defteri-v0.49.0';
+const CACHE = 'kira-defteri-v0.50.0';
 const FILES = [
   './',
   'index.html',
@@ -25,6 +25,8 @@ const FILES = [
   'inflation.js',
   'line-chart.js',
   'inflation-view.js',
+  'world.js',
+  'world-view.js',
   'invest.js',
   'project.js',
   'market-data.js',
@@ -85,7 +87,8 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(e.request)
       .then(r => {
-        if (r.status >= 500) return caches.match(e.request).then(m=>m||r);
+        // Giriş kodu isteniyorsa kapı sayfası gösterilir; dosyaların yerine hata metni konmaz
+        if (r.status >= 500 || ((r.status === 401 || r.status === 429) && e.request.mode !== 'navigate')) return caches.match(e.request).then(m => m || r);
         if (r.ok && !r.redirected) {
           const copy = r.clone();
           e.waitUntil(

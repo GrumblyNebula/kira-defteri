@@ -1,7 +1,7 @@
 {
   "name": "Mülk Defteri",
   "short_name": "Mülk Defteri",
-  "description": "Mülk gelir/gider, belge, hatırlatma ve vergi takibi",
+  "description": "Mülk gelir/gider, belge, anımsatıcı ve vergi takibi",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

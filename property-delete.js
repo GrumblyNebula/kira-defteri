@@ -1,5 +1,5 @@
 /* Mülkü tamamen sil (v0.2.2).
-   Evin bütün kayıtları, kredileri, tekrarlayanları, hatırlatmaları, kiracıları, notları ve belgeleri birlikte silinir.
+   Evin bütün kayıtları, kredileri, tekrarlayanları, anımsatıcıları, kiracıları, notları ve belgeleri birlikte silinir.
    pCloud'daki mülk klasörü sıradaki eşitlemede içindekilerle birlikte silinir (Sync.folderOps). */
 'use strict';
 
@@ -60,7 +60,7 @@ async function propertyDeleteDialog(p) {
       line(f.tenants, 'kiracı', 'tenants') +
       line(f.leases, 'sözleşme', 'leases') +
       line(f.recurring, 'tekrarlayan kalem', 'recurring items') +
-      line(f.reminders, 'hatırlatma', 'reminders') +
+      line(f.reminders, 'anımsatıcı', 'reminders') +
       line(f.notes, 'not', 'notes') ||
       `<li>${L('Evin kendisi', 'The property itself')}</li>`
     }</ul>

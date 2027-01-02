@@ -1,5 +1,5 @@
 /* Sözleşmeler (v0.4.0)
-   Bir sözleşme = bir dönem = bir kira. Kira tek yerden (buradan) girilir; Tekrarlayan, bekleyenler, hatırlatma,
+   Bir sözleşme = bir dönem = bir kira. Kira tek yerden (buradan) girilir; Tekrarlayan, bekleyenler, anımsatıcı,
    depozito ve takvim buna bağlıdır. Durum tarihlerden kendiliğinden bulunur; yalnız "Feshedildi" elle verilir. */
 'use strict';
 
@@ -218,7 +218,7 @@ function pastPicker(box, { income, initial = '' }) {
       <p class="small muted">${L('Her biri kendi vade tarihi ve o günün kuruyla kaydedilir.', 'Each is recorded on its own due date with that day’s rate.')}</p>
       <div class="past-opts">${opt('all', income ? L('Hepsi yattı', 'All received') : L('Hepsi ödendi', 'All paid'))}${opt('some', income ? L('Bazıları yatmadı', 'Some were not') : L('Bazıları ödenmedi', 'Some were not'))}${opt('later', L('Şimdi işleme', 'Not now'))}</div>
       ${mode === 'some' ? pastListHTML(items, off) : ''}
-      ${mode === 'later' ? `<p class="small muted">${L('Bu aylar "gecikmiş" olarak bekler; sonra Hatırlatma ya da Kayıtlar ekranından onaylarsın.', 'These months stay pending; confirm them later.')}</p>` : ''}`;
+      ${mode === 'later' ? `<p class="small muted">${L('Bu aylar "gecikmiş" olarak bekler; sonra Anımsatıcı ya da Kayıtlar ekranından onaylarsın.', 'These months stay pending; confirm them later.')}</p>` : ''}`;
     $$('[name="past"]', box).forEach(r => (r.onchange = () => ((mode = r.value), draw())));
     bindPastList(box, off);
   };
@@ -613,7 +613,7 @@ function leaseFormView() {
       (total ? ms('Süre|Length', L(`${total} aylık kontrat · ${total > now ? `${total - now} ay erken bitti` : 'süresinde bitti'}`, `${total}-month lease · ${total > now ? `ended ${total - now} months early` : 'full term'}`)) : '') +
       (c.to && c.ended > c.to ? `<p class="small late">⚠️ ${L(`Kontrat bitişinden ${daysBetween(c.to, c.ended)} gün sonra.`, `${daysBetween(c.to, c.ended)} days after the lease end.`)}</p>` : '') +
       (over ? `<p class="small late">⚠️ ${L(`Sonraki kontrat ${fmtDate(over.from)} tarihinde başlıyor; ${daysBetween(over.from, c.ended) + 1} gün çakışır.`, `The next lease starts on ${fmtDate(over.from)}; ${daysBetween(over.from, c.ended) + 1} days overlap.`)}</p>` : '') +
-      (dep > 0.004 ? `<p class="small late">⚠️ ${L(`${fmtMoney(dep, p.currency)} depozito bizde. İade için hatırlatma eklenecek.`, `Deposit of ${fmtMoney(dep, p.currency)} is held. A reminder will be added.`)}</p>` : '');
+      (dep > 0.004 ? `<p class="small late">⚠️ ${L(`${fmtMoney(dep, p.currency)} depozito bizde. İade için anımsatıcı eklenecek.`, `Deposit of ${fmtMoney(dep, p.currency)} is held. A reminder will be added.`)}</p>` : '');
   };
   const refresh = () => {
     const c = draft();
@@ -856,7 +856,7 @@ function leaseFormView() {
     try {
       const leases = [...ds.leases.filter(x => x.id !== c.id).map(x => closing.find(y => y.id === x.id) || x), c];
       await propertyCommit({ ...fresh, tenants, leases }, changes);
-      // Fesih olduysa depozito iadesi hatırlatması; kaldırıldıysa hatırlatma da gider
+      // Fesih olduysa depozito iadesi anımsatıcısı; kaldırıldıysa anımsatıcı da gider
       const remId = ('deprem_' + c.id).slice(0, 128),
         held = c.ended ? leaseDeposit(propById(p.id), c).total : 0,
         rem = D.reminders.find(x => x.id === remId);

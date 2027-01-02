@@ -15,7 +15,7 @@ function validateBackup(data) {
     loans: L('kredi', 'loan'),
     docs: L('belge', 'document'),
     tx: L('kayıt', 'entry'),
-    reminders: L('hatırlatma', 'reminder'),
+    reminders: L('anımsatıcı', 'reminder'),
   };
   const bad = detail => {
     const at = [where, detail].filter(Boolean).join(' · ');

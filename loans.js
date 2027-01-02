@@ -59,6 +59,7 @@ function loanReminders(today, end) {
     const result = M.reminders(l, plans.get(l.id)?.rows || [], today, end).map(({ id, tarih, row }) => ({
       id,
       tarih,
+      t: D.tx.find(t => t.loanId === l.id && t.pending && !t.deleted && t.date === (row.scheduled || row.date)),
       metin: `${p.name} · ${l.name} · ${L('Ödeme onaylanmadı. Vade', 'Payment unconfirmed. Due')} ${fmtDate(row.scheduled || row.date)}`,
     }));
     if (l.notify && !l.closed) {
@@ -359,8 +360,8 @@ function loanEdit(p, old, opts = {}) {
    ${F('v_post', 'Faiz kesim günü|Interest posting day', 'int') + F('v_offset', 'Offset bakiyesi (isteğe bağlı)|Offset balance (optional)')}
   </div>${field('v_business', 'İş günü kuralı|Business day rule', vals.v_business, { sa: 'SA tatilleri ve hafta sonu|SA holidays & weekends', weekend: 'Hafta sonu|Weekends', none: 'Takvim günü|Calendar days' })}
   <p class="small muted">${mt('Bankadaki bugünkü (ya da bir tarihteki) bakiyeden başla; eski geçmişi girmen gerekmez. Geçmiş faiz için bankanın kestiği tutarlar esas alınır (Hareketler).|Start from the bank balance on a date; no need to enter old history. Past interest uses the amounts the bank posted (Events).')}</p></section>
-  <div class="fields2">${F('track', 'Takibe başlama tarihi (öncesi ödenmiş sayılır)|Track from (earlier assumed paid)', 'date') + F('delay', 'Onaylanmazsa kaç gün sonra hatırlat|Remind after (days)', 'int')}</div>
-  <label class="mlcheck"><input id="ml_notify" type="checkbox" ${o.notify !== false ? 'checked' : ''}> ${mt('Ödenmediyse hatırlat|Remind if unpaid')}</label>
+  <div class="fields2">${F('track', 'Takibe başlama tarihi (öncesi ödenmiş sayılır)|Track from (earlier assumed paid)', 'date') + F('delay', 'Onaylanmazsa kaç gün sonra anımsat|Remind after (days)', 'int')}</div>
+  <label class="mlcheck"><input id="ml_notify" type="checkbox" ${o.notify !== false ? 'checked' : ''}> ${mt('Ödenmediyse anımsat|Remind if unpaid')}</label>
   ${old ? `<label class="mlcheck"><input id="ml_closed" type="checkbox" ${o.closed ? 'checked' : ''}> ${mt('Krediyi arşivle (kapandı / refinanse)|Archive loan (closed / refinanced)')}</label>` : ''}
   <div id="ml_preview" class="mlpreview" aria-live="polite"></div>
   ${embedded ? '' : `<div class="row formfoot">${old ? mb('del', 'Sil|Delete', 'danger') : ''}${mb('cancel', 'Vazgeç|Cancel') + mb('save', 'Kaydet|Save', 'primary')}</div>`}</div>`,
@@ -686,7 +687,7 @@ function loanEdit(p, old, opts = {}) {
               a,
               list.map(t => (t.interestVerified === true ? t : { ...t, interest: undefined })),
             );
-          // Yalnız ad, bitiş tarihi ya da hatırlatma değiştiyse hesap aynıdır; payları sormaya gerek yok
+          // Yalnız ad, bitiş tarihi ya da anımsatıcı değiştiyse hesap aynıdır; payları sormaya gerek yok
           const sameMath = a.model === 'variable' && loanModel(o) === 'variable' && ['balance', 'rate', 'bank', 'freq', 'start', 'first', 'post', 'offset', 'business'].every(k => (a[k] || 0) === (o[k] || 0));
           const splits = [];
           for (const t of list) {

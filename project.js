@@ -465,7 +465,9 @@ function pjAmDefaults(p) {
   }
   return { rent, vac: Math.min(365, vac), other: Money.sum(other, val), cost: cost.reduce((s, t) => s + val(t), 0) / yrs };
 }
-const pjAmStart = (def, sig = '') => ({ sig, ...def, rAuto: true, raise: 3, vb: 'infl', vg: 0, basis: 'next', fx: 'calm', jump: 22, jumpY: 2 });
+/** Boş gün, seçili senaryodan gelir; geçmişteki ortalama yalnız bilgi olarak yazılır */
+const pjVac = p => Scen.of(Countries.normalize(p.country), 'vac', Scen.sel());
+const pjAmStart = (p, def, sig = '') => ({ sig, ...def, past: def.vac, vac: pjVac(p), rAuto: true, raise: 3, vb: 'infl', vg: 0, basis: 'next', fx: 'calm', jump: 22, jumpY: 2 });
 /** Bugüne kadar geleni kira ve diğer diye ayır (seçili birimde) */
 function pjAmGot(p, z, st, o) {
   st.gotRent = D.tx.filter(t => t.propertyId === p.id && t.type === 'in' && !t.pending && t.amount > 0 && t.date <= todayISO(p) && ['Kira', 'Diğer kira geliri'].includes(t.category)).reduce((s, t) => s + (invVal(t, o.unit, o.infl) || 0), 0);
@@ -474,7 +476,7 @@ function pjAmGot(p, z, st, o) {
 /** Denemelerden bağımsız başa baş tarihi: sayfanın geri kalanı projeksiyonla aynı şeyi söylesin */
 function pjAmPayback(p, z, o, R) {
   if (!z.outTotal || (!R && p.currency !== o.unit)) return z.payback;
-  const st = pjAmStart(pjAmDefaults(p));
+  const st = pjAmStart(p, pjAmDefaults(p));
   pjAmGot(p, z, st, o);
   const full = pjAmRun(p, z, st, o, pjAmModel(p, z, st, o, R)).full;
   return full === 0 ? 'done' : full === null ? null : addMonthsISO(todayISO(p), full);
@@ -490,6 +492,7 @@ function pjAmModel(p, z, st, o, R) {
     /** "Enflasyonu dikkate al" için: geçmişe dayanan yolda seçili kaynaklar */
     real = (c, y) => (st.basis === 'next' ? Infl.nextInfl(c, y) : (Infl.mean(c, st.basis === 'y5' ? 5 : 1) ?? Infl.nextInfl(c, y))),
     spot = R ? R.USD / R.TRY : null,
+    a2 = Countries.normalize(p.country),
     f1 = 1 + Infl.fxFirst(spot, off, st.fx === 'market' ? ['fwd'] : undefined) / 100;
   const grow = pct => {
     // Birikimli yol: y yıl sonraki kat
@@ -502,30 +505,30 @@ function pjAmModel(p, z, st, o, R) {
   };
   const cache = {},
     path = (k, fn) => (cache[k] = cache[k] || grow(fn));
-  const fxTRY = t => {
-      const base = path('fx', y => (y === 1 ? (f1 - 1) * 100 : ((1 + off('TRY', y) / 100) / (1 + off('USD', y) / 100) - 1) * 100))(t);
-      return st.fx === 'jump' && t >= st.jumpY ? base * (1 + st.jump / 100) : base;
-    },
+  /** Doların o para karşısındaki değeri, bugünkünün kaç katı: kendi tahminin > (TL'de ilk yıl) kur kutuları > enflasyon farkı */
+  const usdIn = (c, t) => (c === 'USD' ? 1 : path('fx' + c, y => Scen.own(c) ?? (c === 'TRY' && y === 1 ? (f1 - 1) * 100 : ((1 + off(c, y) / 100) / (1 + off('USD', y) / 100) - 1) * 100))(t)),
+    fxTRY = t => (st.fx === 'jump' && t >= st.jumpY ? usdIn('TRY', t) * (1 + st.jump / 100) : usdIn('TRY', t)),
+    dollar = (c, t) => (c === 'TRY' ? fxTRY(t) : usdIn(c, t)),
     unit0 = invToday(1e6, C, U, R),
-    conv = (t, bad = 0) => {
+    conv = (t, i) => {
       if (C === U) return 1;
-      let f = (unit0 || 0) / 1e6;
-      const m = fxTRY(t) * (bad ? Math.pow(1.22, Math.min(1, t / 5)) : 1);
-      if (C === 'TRY') f /= m;
-      if (U === 'TRY') f *= m;
-      if (U === 'XAU') f /= path('usd', y => off('USD', y))(t); // altının dolar fiyatı ABD enflasyonu kadar artar varsayılır
+      let f = ((unit0 || 0) / 1e6 / dollar(C, t)) * Math.pow(1 + Scen.fall(C, i) / 100, -t);
+      if (U !== 'XAU') f *= dollar(U, t);
+      else f /= path('usd', y => off('USD', y))(t); // altının dolar fiyatı ABD enflasyonu kadar artar varsayılır
       return f;
     },
     defl = t => (o.infl && U !== 'XAU' ? path('re' + U, y => real(U, y))(t) : 1),
     infl = t => path('in' + C, y => off(C, y))(t),
     valReal = st.vb === 'me' ? st.vg : st.vb === 'infl' ? 0 : (h => (h == null ? 0 : ((1 + h / 100) / (1 + (Infl.mean(C, st.vb === 'y5' ? 5 : 1, C === 'TRY' ? ['tuik'] : undefined) || 0) / 100) - 1) * 100))(Infl.hpiMean(co, st.vb === 'y5' ? 5 : 1));
-  return { C, U, co, off, conv, defl, infl, fxTRY, spot, valReal, f1 };
+  return { C, U, co, a2, off, conv, defl, infl, fxTRY, usdIn, spot, valReal, f1 };
 }
-/** Ay ay yürüt. mode: 0 ana yol, -1 kötü gidiş, 1 iyi gidiş */
-function pjAmRun(p, z, st, o, mdl, mode = 0, rent = st.rent, maxM = 480) {
-  const bad = mode < 0,
-    vac = Math.min(365, Math.max(0, st.vac + (bad ? 30 : mode > 0 ? -15 : 0))),
-    vg = mdl.valReal + mode * 2,
+/** Ay ay yürüt. i: senaryo (0 kötü, 1 ortalama, 2 iyi). Elle değiştirilen kutular seçili senaryonun yerine geçer, ötekiler aradaki fark kadar ayrılır */
+function pjAmRun(p, z, st, o, mdl, i = Scen.sel(), rent = st.rent, maxM = 480) {
+  const s = Scen.sel(),
+    of = (f, k = i) => Scen.of(mdl.a2, f, k),
+    vac = Math.min(365, Math.max(0, st.vac + of('vac') - of('vac', s))),
+    vg = mdl.valReal + of('val') - (st.vb === 'me' ? of('val', s) : 0),
+    costUp = t => Math.pow(1 + of('cost') / 100, t),
     today = todayISO(p),
     k0 = today.slice(0, 7),
     pay = new Map();
@@ -555,7 +558,7 @@ function pjAmRun(p, z, st, o, mdl, mode = 0, rent = st.rent, maxM = 480) {
   const pts = [],
     pt = m => {
       const t = m / 12,
-        cv = mdl.conv(t, bad) / mdl.defl(t),
+        cv = mdl.conv(t, i) / mdl.defl(t),
         v = useVal ? val0 * mdl.infl(t) * Math.pow(1 + vg / 100, t) * cv : 0,
         debt = debtAt(m) * cv,
         tot = out + debt;
@@ -565,15 +568,16 @@ function pjAmRun(p, z, st, o, mdl, mode = 0, rent = st.rent, maxM = 480) {
   let ages = null;
   for (let m = 1; m <= maxM; m++) {
     const t = m / 12,
-      cv = mdl.conv(t, bad) / mdl.defl(t);
+      cv = mdl.conv(t, i) / mdl.defl(t);
     if (m % 12 === 0) {
       const y = m / 12,
-        g = st.rAuto ? mdl.off(mdl.C, y) : st.raise;
-      raise *= 1 + (g + (bad ? -2 : mode > 0 ? 1 : 0)) / 100;
+        full = mdl.off(mdl.C, y),
+        g = st.rAuto ? (full * of('raise')) / 100 : st.raise + (full * (of('raise') - of('raise', s))) / 100;
+      raise *= 1 + g / 100;
     }
     gR += rent * raise * (1 - vac / 365) * cv;
     gO += (st.other / 12) * mdl.infl(t) * cv;
-    out += ((st.cost / 12) * mdl.infl(t) + (pay.get(m) || 0)) * cv;
+    out += ((st.cost / 12) * mdl.infl(t) * costUp(t) + (pay.get(m) || 0)) * cv;
     const x = pt(m);
     pts.push(x);
     if (ages === null && x.ratio >= 1) ages = m;
@@ -583,7 +587,7 @@ function pjAmRun(p, z, st, o, mdl, mode = 0, rent = st.rent, maxM = 480) {
   return { pts, hit, full: hit(1) };
 }
 function pjAmSolve(p, z, st, o, mdl, m) {
-  const ok = r => (pjAmRun(p, z, st, o, mdl, 0, r, m).pts[m]?.ratio ?? (pjAmRun(p, z, st, o, mdl, 0, r, m).full !== null ? 1 : 0)) >= 1;
+  const ok = r => (pjAmRun(p, z, st, o, mdl, undefined, r, m).pts[m]?.ratio ?? (pjAmRun(p, z, st, o, mdl, undefined, r, m).full !== null ? 1 : 0)) >= 1;
   if (ok(0)) return 0;
   let lo = 0,
     hi = Math.max(1000, st.rent || 1000);
@@ -629,9 +633,10 @@ function pjAmSVG(p, z, main, bad, good, W, H) {
 function pjAmCard(p, box, z, o, R) {
   if (!R && p.currency !== o.unit) return void (box.innerHTML = `<section class="card pj"><h3>${L('Projeksiyon', 'Projection')}</h3><p class="small muted">${L('Bugünün kuru alınamadı; internet gelince açılır.', 'Today’s rate is missing; available when online.')}</p></section>`);
   const def = pjAmDefaults(p),
-    sig = JSON.stringify(def);
+    a2 = Countries.normalize(p.country),
+    sig = JSON.stringify(def) + Scen.sig(a2);
   let st = PJ.am.get(p.id);
-  if (!st || st.sig !== sig) st = pjAmStart(def, sig);
+  if (!st || st.sig !== sig) st = pjAmStart(p, def, sig);
   PJ.am.set(p.id, st);
   pjAmGot(p, z, st, o);
   const tl = p.currency === 'TRY' || o.unit === 'TRY',
@@ -651,8 +656,8 @@ function pjAmCard(p, box, z, o, R) {
   const calc = () => {
     mdl = pjAmModel(p, z, st, o, R);
     main = pjAmRun(p, z, st, o, mdl);
-    bad = pjAmRun(p, z, st, o, mdl, -1);
-    good = pjAmRun(p, z, st, o, mdl, 1);
+    bad = pjAmRun(p, z, st, o, mdl, 0);
+    good = pjAmRun(p, z, st, o, mdl, 2);
   };
   const when = q => (q === null ? L('40 yılda olmuyor', 'not within 40 years') : q === 0 ? L('geçti', 'reached') : mKey(mIdx(k0) + q).slice(0, 4));
   const resultHTML = () => {
@@ -663,7 +668,7 @@ function pjAmCard(p, box, z, o, R) {
     return `<div class="pj-res"><b>${main.full === null ? L('40 yılda kendini ödemiyor', 'Does not pay back within 40 years') : main.full === 0 ? L('Kendini ödemiş', 'Already paid back') : L(`Kendini öder: ${monthLabel(mKey(mIdx(k0) + main.full))} · ${pjSpan(main.full)}`, `Pays back: ${monthLabel(mKey(mIdx(k0) + main.full))} · ${pjSpan(main.full)}`)}</b>
       <span>${L('Bugün', 'Today')} %${Math.round(now.ratio * 100)}${z.got ? '' : ` · ${L('gelir yok', 'no income')}`}</span>
       <span>%50: ${when(main.hit(0.5))} · %75: ${when(main.hit(0.75))} · %100: ${when(main.full)}</span>
-      <span class="muted">${L('İyi gidişte', 'If it goes well')} ${when(good.full)} · ${L('kötü gidişte', 'if badly')} ${when(bad.full)}</span>
+      <span class="muted">${L('İyi senaryoda', 'Good scenario')} ${when(good.full)} · ${L('kötü senaryoda', 'bad scenario')} ${when(bad.full)}</span>
       <span class="pj-parts"><i style="background:${PJ_C.now}"></i>${L('Kira', 'Rent')} ${pc(at.rent)} <i style="background:${PJ_C.ok}"></i>${L('Diğer gelir', 'Other income')} ${pc(at.other)}${o.value ? ` <i style="background:${PJ_C.value}"></i>${L('Ev değeri', 'Home value')} ${z.latest ? pc(at.value) : L('girilmemiş', 'not entered')}` : ''}</span></div>`;
   };
   const noteHTML = () => {
@@ -679,8 +684,8 @@ function pjAmCard(p, box, z, o, R) {
       s = [
         st.basis === 'next' ? L(`Enflasyon: ${Infl.names(c, 'infl')} tahmini, ilk yıl ${pctTxt(mdl.off(c, 1), 1)}`, `Inflation: ${Infl.names(c, 'infl')} forecast, first year ${pctTxt(mdl.off(c, 1), 1)}`) : L(`Enflasyon: ${c === 'TRY' ? 'TÜİK' : Infl.names(c, 'past')} geçmiş ortalaması ${pctTxt(mdl.off(c, 1), 1)}`, `Inflation: ${c === 'TRY' ? 'TurkStat' : Infl.names(c, 'past')} past average ${pctTxt(mdl.off(c, 1), 1)}`),
         fxOn && mdl.spot ? L(`Dolar/TL: bugün ${pjNum(mdl.spot)}, 1 yıl sonra ${pjNum(mdl.spot * mdl.fxTRY(1))}, 5 yıl sonra ${pjNum(mdl.spot * mdl.fxTRY(5), 0)} (${st.fx === 'market' ? L('vadeli kur', 'forward') : Infl.names('TRY', 'fx') || L('enflasyon farkı', 'inflation gap')})`, `USD/TRY: today ${pjNum(mdl.spot)}, in 1 year ${pjNum(mdl.spot * mdl.fxTRY(1))}, in 5 years ${pjNum(mdl.spot * mdl.fxTRY(5), 0)}`) : '',
-        p.currency !== o.unit && !tl ? L('AUD/USD bugünkü kurda sabit', 'AUD/USD held at today’s rate') : '',
-        o.value ? L(`Ev fiyatı: enflasyonun yılda ${pctTxt(mdl.valReal, 1)} üstünde${['y5', 'y1'].includes(st.vb) ? ` (BIS, ülke geneli)` : ''}`, `Home value: ${pctTxt(mdl.valReal, 1)} a year above inflation${['y5', 'y1'].includes(st.vb) ? ' (BIS, nationwide)' : ''}`) : '',
+        p.currency !== o.unit && !tl ? L(`AUD/USD: yılda ${pctTxt((Scen.worth('AUD', 'USD', 1) - 1) * 100, 1)} (enflasyon farkı ve senaryo)`, `AUD/USD: ${pctTxt((Scen.worth('AUD', 'USD', 1) - 1) * 100, 1)} a year (inflation gap and scenario)`) : '',
+        o.value ? L(`Ev fiyatı: enflasyonun yılda ${pctTxt(mdl.valReal + (st.vb === 'me' ? 0 : Scen.of(a2, 'val', Scen.sel())), 1)} üstünde${['y5', 'y1'].includes(st.vb) ? ` (BIS, ülke geneli)` : ''}`, `Home value: ${pctTxt(mdl.valReal + (st.vb === 'me' ? 0 : Scen.of(a2, 'val', Scen.sel())), 1)} a year above inflation${['y5', 'y1'].includes(st.vb) ? ' (BIS, nationwide)' : ''}`) : '',
         o.unit === 'XAU' ? L('Altının dolar fiyatı ABD enflasyonu kadar artar varsayıldı', 'Gold is assumed to rise with US inflation') : '',
       ].filter(Boolean);
     return `<p class="small muted">${s.map(esc).join('<br>')}<br><button type="button" class="link" id="pjSrc">${L('Kaynaklar ve ayarlar', 'Sources and settings')} ›</button></p>`;
@@ -688,13 +693,14 @@ function pjAmCard(p, box, z, o, R) {
   const rmax = Math.max(100, Math.ceil((st.rent || { TRY: 30000, USD: 2000, AUD: 2500 }[p.currency] || 2000) * 4)),
     seg = (id, opts, val) => `<div class="seg small-seg n${Object.keys(opts).length}" id="${id}">${Object.entries(opts).map(([k, v]) => `<button type="button" data-v="${k}" class="${k === val ? 'on' : ''}">${mt(v)}</button>`).join('')}</div>`;
   box.innerHTML = `<section class="card pj" id="pjAm"><div class="spread"><h3>${L('Projeksiyon', 'Projection')}</h3><button type="button" class="btn small" id="pjFull">⤢ ${L('Yatık tam ekran', 'Full screen')}</button></div>
-    <div class="pj-chart"></div><div class="pj-legend small muted"><span><i class="past"></i>${L('gerçekleşen', 'actual')}</span><span><i></i>${L('beklenen', 'expected')}</span><span><i class="band"></i>${L('iyi – kötü gidiş', 'good – bad')}</span>${o.value && z.latest ? `<span>${L('Ev değeri bugünden itibaren dahil', 'Home value included from today')}</span>` : ''}</div>
+    <div class="scen-bar">${Scen.seg('pjScen')}<button type="button" class="btn small" data-scset="${a2 || 'all'}" aria-label="${L('Projeksiyon ayarları', 'Projection settings')}">⚙</button></div><p class="small muted scen-say">${Scen.says(a2)}</p>
+    <div class="pj-chart"></div><div class="pj-legend small muted"><span><i class="past"></i>${L('gerçekleşen', 'actual')}</span><span><i></i>${L('seçili senaryo', 'chosen scenario')}</span><span><i class="band"></i>${L('iyi – kötü arası', 'good to bad')}</span>${o.value && z.latest ? `<span>${L('Ev değeri bugünden itibaren dahil', 'Home value included from today')}</span>` : ''}</div>
     <div id="pjOut" aria-live="polite"></div>
     ${pjSlider('rent', `${L('Aylık kira', 'Monthly rent')}${def.rent ? '' : ` <small>${L('şu an yok, deneme', 'none now, trial')}</small>`}`, { max: Math.max(rmax, Math.ceil(st.rent * 1.25)), step: pjStep(rmax), value: st.rent, txt: pjNum(st.rent) })}
     <div class="pj-row"><div class="spread"><span class="pj-lab">${L('Kendini ödesin istediğim ay', 'I want it paid back by')}</span><span class="pj-in"><input class="inp" type="month" id="pjTarget" value=""></span></div><p class="small" id="pjNeed" hidden></p></div>
-    ${pjSlider('raise', `${L('Yıllık zam', 'Yearly raise')} <small>%</small>`, { max: p.currency === 'TRY' ? 80 : 15, step: 0.5, value: st.raise, txt: pjNum(st.raise, 1) })}<label class="pj-auto"><input type="checkbox" id="pjAuto" ${st.rAuto ? 'checked' : ''}> ${L('Enflasyon kadar zam (her yıl beklenen enflasyon)', 'Raise with inflation (each year’s forecast)')}</label>
+    ${pjSlider('raise', `${L('Yıllık zam', 'Yearly raise')} <small>%</small>`, { max: p.currency === 'TRY' ? 80 : 15, step: 0.5, value: st.raise, txt: pjNum(st.raise, 1) })}<label class="pj-auto"><input type="checkbox" id="pjAuto" ${st.rAuto ? 'checked' : ''}> ${(r => (r === 100 ? L('Enflasyon kadar zam (her yıl beklenen enflasyon)', 'Raise with inflation (each year’s forecast)') : r ? L(`Enflasyonun %${pctN(r)} oranında zam (senaryodan)`, `Raise at ${pctN(r)}% of inflation (from the scenario)`) : L('Zam yok (senaryodan)', 'No raise (from the scenario)')))(Scen.of(a2, 'raise', Scen.sel()))}</label>
     ${legal ? `<p class="small muted">${L(`Konutta yasal tavan: TÜİK 12 aylık ortalaması ${pctTxt(legal)} (${monthLabel(Infl.lastKey('tuik'))}).`, `Legal cap for homes: TurkStat 12-month average ${pctTxt(legal)} (${monthLabel(Infl.lastKey('tuik'))}).`)}</p>` : ''}
-    ${pjSlider('vac', `${L('Yılda boş kalan gün', 'Vacant days a year')}`, { max: 180, step: 1, value: st.vac, txt: pjNum(st.vac, 0) })}
+    ${pjSlider('vac', `${L('Yılda boş kalan gün', 'Vacant days a year')}${def.rent ? ` <small>${L(`geçmişte ortalama ${def.vac}`, `past average ${def.vac}`)}</small>` : ''}`, { max: 180, step: 1, value: st.vac, txt: pjNum(st.vac, 0) })}
     <details class="more" id="pjMore" ${st.open ? 'open' : ''}><summary>${L('Varsayımlar', 'Assumptions')}</summary>
     <div class="fields2"><label class="fld"><span>${L('Yıllık gider (son 3 yıl ortalaması)', 'Yearly costs (3-year average)')}</span><input class="inp" id="pjCost" inputmode="decimal" value="${pjNum(st.cost, 0)}"></label><label class="fld"><span>${L('Yıllık diğer gelir', 'Yearly other income')}</span><input class="inp" id="pjOther" inputmode="decimal" value="${pjNum(st.other, 0)}"></label></div>
     <div class="pj-row"><span class="pj-lab">${L('Enflasyon', 'Inflation')}</span>${seg('pjBasis', { next: 'Tahmin|Forecast', y5: 'Son 5 yıl|Last 5 years', y1: 'Son 1 yıl|Last year' }, st.basis)}</div>
@@ -703,7 +709,7 @@ function pjAmCard(p, box, z, o, R) {
     </details>
     <div id="pjWarn"></div><div id="pjSrcBox"></div>
     <div class="row"><button type="button" class="btn small" id="pjReset">${L('Başa dön', 'Reset')}</button></div>
-    <p class="small muted">${L('Yalnız deneme: kayıtlar değişmez. Kötü gidiş: zam 2 puan az, 30 gün daha boş, ev fiyatı 2 puan az, TL %22 fazla erir. İyi gidiş: zam 1 puan fazla, 15 gün daha az boş, ev fiyatı 2 puan fazla. Tahmindir, yatırım tavsiyesi değildir.', 'A trial only; no records change. Bad case: raises 2 points lower, 30 more vacant days, home prices 2 points lower, lira 22% weaker. Good case: raises 1 point higher, 15 fewer vacant days, home prices 2 points higher. An estimate, not investment advice.')}</p></section>`;
+    <p class="small muted">${L('Yalnız deneme: kayıtlar değişmez. Kötü, ortalama ve iyi senaryoda boş gün, zam, gider, ev fiyatı ve kur Ayarlar › Projeksiyon ayarları’ndan gelir. Tahmindir, yatırım tavsiyesi değildir.', 'A trial only; no records change. Vacant days, raises, costs, home prices and rates in the three scenarios come from Settings › Projection settings. An estimate, not investment advice.')}</p></section>`;
   const root = $('#pjAm', box);
   let full = null,
     raf = 0,
@@ -719,7 +725,7 @@ function pjAmCard(p, box, z, o, R) {
       openInflation(p.currency);
     };
     pjPut(root, 'rent', pjNum(st.rent), st.rent);
-    const r = st.rAuto ? mdl.off(p.currency, 1) : st.raise;
+    const r = st.rAuto ? (mdl.off(p.currency, 1) * Scen.of(a2, 'raise', Scen.sel())) / 100 : st.raise;
     pjPut(root, 'raise', pjNum(r, 1), r);
     pjPut(root, 'vac', pjNum(st.vac, 0), st.vac);
     $('#pjAuto', root).checked = st.rAuto;
@@ -768,7 +774,7 @@ function pjAmCard(p, box, z, o, R) {
   pjBind(root, 'raise', v => ((st.rAuto = false), set('raise', v)), t => num(t, v => v <= 200 && ((st.rAuto = false), set('raise', v))));
   pjBind(root, 'vac', v => set('vac', v), t => num(t, v => set('vac', Math.min(365, v))));
   $('#pjAuto', root).onchange = e => {
-    if (!e.target.checked) st.raise = Math.round(mdl.off(p.currency, 1) * 10) / 10;
+    if (!e.target.checked) st.raise = Math.round((mdl.off(p.currency, 1) * Scen.of(a2, 'raise', Scen.sel())) / 10) / 10;
     set('rAuto', e.target.checked);
   };
   $('#pjTarget', root).onchange = e => {
@@ -789,6 +795,11 @@ function pjAmCard(p, box, z, o, R) {
     pjBind(root, 'jumpY', v => set('jumpY', v), t => num(t, v => v <= 40 && set('jumpY', v)));
     $$('[data-pjj]', root).forEach(b => (b.onclick = () => set('jump', +b.dataset.pjj)));
   }
+  // Senaryo değişince denenen kira ve tutarlar kalır; boş gün yeni senaryodan gelir, sayfadaki başa baş tarihi de yenilenir
+  bindScenSeg(() => {
+    Object.assign(st, { vac: pjVac(p), sig: JSON.stringify(def) + Scen.sig(a2) });
+    render();
+  });
   $('#pjReset', root).onclick = () => {
     PJ.am.delete(p.id);
     pjAmCard(p, box, z, o, R);

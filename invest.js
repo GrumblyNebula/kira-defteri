@@ -557,10 +557,10 @@ async function invPrepare() {
 }
 /** Alttaki "Yatırım" sekmesi: evlerin karşılaştırması ve toplamlar */
 function viewYatirim() {
-  if (S.invTab === 'infl') return viewInflation();
+  if (S.invTab !== 'evler') return viewInvest();
   const v = $('#view');
-  v.innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2>${invTabHTML()}${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
-  bindInvTab();
+  v.innerHTML = `${invHeadHTML(invName('evler'))}${invControlsHTML()}<div id="invBody"><p class="muted">${L('Hesaplanıyor…', 'Calculating…')}</p></div>`;
+  bindInvHead();
   bindInvControls();
   const body = $('#invBody');
   invPrepare().then(R => {

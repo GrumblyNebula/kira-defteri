@@ -1,22 +1,8 @@
-/* Yatırım › Enflasyon (v0.49.0): son 12 ayın enflasyonu ve gidişatı, "100 lira ne oldu?", dolar/TL, altta kaynak kutuları.
+/* Yatırım › Enflasyon › ülke (v0.49.0; ülke listesi world-view.js'te): son 12 ayın enflasyonu ve gidişatı, "100 lira ne oldu?", dolar/TL, altta kaynak kutuları.
    Rakamların hepsi inflation.js'ten gelir; burada yalnız gösterim var. Kaynak seçimi bütün uygulamanın hesabını değiştirir. */
 'use strict';
 const INFV = { span: 'y5', amt: 100, from: { TRY: 2016, USD: 2016, AUD: 2016 } };
 const INFV_COLOR = { enag: 'var(--inf-enag)', tuik: 'var(--inf-tuik)', kktc: 'var(--inf-kktc)', ito: 'var(--inf-ito)', web: 'var(--inf-web)' };
-/** Üstteki "Evler | Enflasyon" düğmesi; iki ekranda da aynı yerde */
-const invTabHTML = () => `<div class="seg inv-seg two" id="invTab">${[['evler', L('Evler', 'Homes')], ['infl', L('Enflasyon', 'Inflation')]].map(([k, l]) => `<button type="button" data-it="${k}" class="${(S.invTab || 'evler') === k ? 'on' : ''}" aria-pressed="${(S.invTab || 'evler') === k}">${l}</button>`).join('')}</div>`;
-const bindInvTab = () => $$('#invTab button').forEach(b => (b.onclick = () => ((S.invTab = b.dataset.it), render())));
-/** Başka ekrandan enflasyona geçiş (Ayarlar satırı, projeksiyonun kaynak satırı) */
-function openInflation(cur) {
-  if (cur) INFL_UI.cur = cur;
-  S.view = 'yatirim';
-  S.invTab = 'infl';
-  S.propOpen = null;
-  Nav.push();
-  render();
-  window.scrollTo(0, 0);
-}
-
 const InflView = {
   /** Aylık değişimden "son 12 ay" serisi: n+1 değer, k0'dan k1'e; eksik ay varsa null */
   rolling(id, i0, i1) {
@@ -51,33 +37,16 @@ const InflView = {
   },
 };
 
-function viewInflation() {
-  const v = $('#view'),
-    y = window.scrollY,
-    again = !!$('#inflScreen');
-  v.innerHTML = `<h2>${L('Yatırım', 'Investment')}</h2>${invTabHTML()}<div id="inflScreen"></div>`;
-  bindInvTab();
-  const box = $('#inflScreen');
-  if (!Infl.st) box.innerHTML = `<p class="muted">${L('Yükleniyor…', 'Loading…')}</p>`;
-  else drawInflation(box);
-  if (again) window.scrollTo(0, y);
-  // Eksik olan (tablo, bugünkü kur, kur geçmişi) sonradan gelirse bir kez daha çizilir; hiçbiri gelmediyse çizilmez
-  const have = () => [!!Infl.st, invRates?.at, !!invRates?.r, !!Forecast.data].join();
-  const was = have();
-  Promise.all([invPrepare(), Forecast.load()]).then(() => box.isConnected && have() !== was && softRender(), console.warn);
-}
 function drawInflation(box) {
   const cur = INFL_UI.cur,
-    seg = `<div class="seg inv-seg inf-cur" role="group" aria-label="${L('Para birimi', 'Currency')}">${['TRY', 'USD', 'AUD', 'XAU'].map(c => `<button type="button" data-incur="${c}" class="${c === cur ? 'on' : ''}" aria-pressed="${c === cur}">${c === 'XAU' ? L('Altın', 'Gold') : c}</button>`).join('')}</div>`,
     src = `<div class="section-title" id="infSrc">${cur === 'XAU' ? L('Altın fiyatı', 'Gold price') : L('Kaynaklar ve ayarlar', 'Sources and settings')}</div><div class="card" id="extraCard">${inflCardHTML()}</div>`,
     place = { TRY: L('Türk lirası', 'Turkish lira'), USD: L('Amerikan doları', 'US dollar'), AUD: L('Avustralya doları', 'Australian dollar') }[cur];
-  if (cur === 'XAU') box.innerHTML = seg + src;
+  if (cur === 'XAU') box.innerHTML = src;
   else {
     const one = Infl.ids(cur, 'past'),
       last = InflView.last(cur),
       spans = [['y5', L('5 yıl', '5 years')], ['y10', L('10 yıl', '10 years')], ['all', L('Tümü', 'All')]];
-    box.innerHTML = `${seg}
-    <section class="card" id="infMain"><div class="chart-head"><h3>${L('Enflasyon', 'Inflation')} · ${place}</h3></div>
+    box.innerHTML = `<section class="card" id="infMain"><div class="chart-head"><h3>${L('Enflasyon', 'Inflation')} · ${place}</h3></div>
       <div class="inf-tiles"><div><b>${pctTxt(InflView.used(cur, last), 1)}</b><span>${L('son 12 ay', 'last 12 months')}</span></div><div><b>${pctTxt(Infl.mean(cur, 5), 1)}</b><span>${L('son 5 yıl, yıllık ortalama', 'last 5 years, yearly average')}</span></div><div><b>${pctTxt(Infl.nextInfl(cur, 1), 1)}</b><span>${L('önümüzdeki 12 ay, tahmin', 'next 12 months, forecast')}</span></div></div>
       <p class="small muted">${L('Hesapta kullanılan', 'Used in the app')}: <b>${esc(Infl.names(cur, 'past') || 'TÜİK')}</b>${one.length > 1 ? ` (${L('ortalaması', 'average')})` : ''} · ${L('son veri', 'latest data')} ${esc(monthLabel(mKey(last)))}. <button type="button" class="link" id="infGoSrc">${L('Kaynağı değiştir', 'Change source')}</button></p>
       <div class="seg inv-seg yr-seg inf-range" role="group" aria-label="${L('Dönem', 'Period')}">${spans.map(([k, l]) => `<button type="button" data-infspan="${k}" class="${INFV.span === k ? 'on' : ''}" aria-pressed="${INFV.span === k}">${l}</button>`).join('')}</div>
@@ -96,13 +65,12 @@ function drawInflation(box) {
       $('#infSrc').scrollIntoView({ block: 'start' });
     };
   }
-  $$('[data-incur]', box).forEach(b => (b.onclick = () => ((INFL_UI.cur = b.dataset.incur), (INFL_UI.open = ''), inflRedraw())));
   bindInflCard();
   Simple.inflation(cur);
 }
 /** Seçim değişince ekranın tamamı (grafikler dahil) yerinde yenilenir */
 function inflRedraw() {
-  if (S.view === 'yatirim' && S.invTab === 'infl') render();
+  if (S.view === 'yatirim' && S.invC) render();
 }
 function drawInflLine(cur, last) {
   const start = Math.max(cur === 'AUD' ? mIdx('2000-12') : mIdx('2005-12'), last - { y5: 60, y10: 120, all: 9999 }[INFV.span]),
