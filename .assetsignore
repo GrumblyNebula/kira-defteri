@@ -1,0 +1,10 @@
+# Siteye konmayacaklar (uygulama bunları kullanmaz)
+.*
+kapi
+araclar
+tests
+node_modules
+wrangler.jsonc
+package.json
+package-lock.json
+README.md
