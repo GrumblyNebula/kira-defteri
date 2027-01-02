@@ -3,7 +3,8 @@
    - Kodlar Cloudflare'de gizli değişkendir: KOD_1, KOD_2 … (en az 8 karakter). Burada ya da depoda yazmaz.
    - Doğru kod cihaza imzalı bir çerez bırakır; cihaz bir daha sormaz. Bir kodu değiştirmek yalnız o kodla girmiş cihazları çıkarır.
    - 3 yanlış denemede o internet adresi (IP) 24 saat kod deneyemez. Girmiş cihazlar bundan etkilenmez.
-   - /kopru: tarayıcının pCloud'dan okuyamadığı dosyaları okur. Kaydetmez, günlük tutmaz. */
+   - /kopru: tarayıcının doğrudan okuyamadıklarını okur: pCloud dosyaları (/read) ve EODHD fiyatları (/fiyat).
+     Kaydetmez, günlük tutmaz; anahtarlar istekle gelir, burada durmaz. */
 import { DurableObject } from 'cloudflare:workers';
 
 const MAX_TRIES = 3;
@@ -158,9 +159,32 @@ async function login(request, env, url, codes) {
 }
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...SAFE, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+/** ?s=ABC.US günlük kapanış (1 hak) · ?k=WTI aylık emtia (5 hak) */
+async function price(request, url) {
+  const key = request.headers.get('X-Anahtar') || '',
+    s = url.searchParams.get('s') || '',
+    k = url.searchParams.get('k') || '';
+  if (!/^[A-Za-z0-9._-]{8,80}$/.test(key) || (s ? !/^[A-Z0-9][A-Z0-9.-]{0,24}\.[A-Z]{1,6}$/.test(s) : !/^[A-Z_]{2,40}$/.test(k))) return json({ error: 'bad request' }, 400);
+  const from = new Date(Date.now() - 14 * 86400e3).toISOString().slice(0, 10),
+    q = new URLSearchParams(s ? { from, order: 'd', fmt: 'json' } : { interval: 'monthly' });
+  q.set('api_token', key);
+  let r;
+  try {
+    r = await fetch(`https://eodhd.com/api/${s ? 'eod/' + encodeURIComponent(s) : 'commodities/historical/' + k}?${q}`, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+  } catch {
+    return json({ error: 'servis yanıt vermedi' }, 502);
+  }
+  if (!r.ok) return json({ error: 'servis ' + r.status }, [401, 402, 403, 404, 429].includes(r.status) ? r.status : 502);
+  try {
+    return json(await r.json());
+  } catch {
+    return json({ error: 'yanıt okunamadı' }, 502);
+  }
+}
 async function bridge(request, url) {
   if (request.method !== 'GET') return json({ error: 'method' }, 405);
   if (url.pathname === '/kopru/ping') return json({ ok: true });
+  if (url.pathname === '/kopru/fiyat') return price(request, url);
   if (url.pathname !== '/kopru/read') return json({ error: 'not found' }, 404);
   const host = url.searchParams.get('host'),
     fileid = url.searchParams.get('fileid') || '',
