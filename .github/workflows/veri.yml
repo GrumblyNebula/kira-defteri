@@ -2,6 +2,7 @@ name: Veri topla
 on:
   schedule:
     - cron: '37 9 4,25 * *'
+    - cron: '37 9 * * 1' # dünya verisi (enflasyon, kur, faiz), her pazartesi
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,7 +17,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Dünya verisi (BIS, IMF, OECD)
+        continue-on-error: true
+        run: python araclar/dunya_topla.py
       - run: python araclar/veri_topla.py
+        if: github.event.schedule != '37 9 * * 1'
         env:
           EVDS_API_KEY: ${{ secrets.EVDS_API_KEY }}
       - name: Kaydet
